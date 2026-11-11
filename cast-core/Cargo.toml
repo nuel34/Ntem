@@ -1,0 +1,14 @@
+[package]
+name = "cast-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+fuzzy-matcher = { workspace = true }
+walkdir = { workspace = true }
+freedesktop-entry-parser = { workspace = true }
+xdg = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }

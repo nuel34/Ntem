@@ -1,0 +1,13 @@
+[package]
+name = "cast"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cast-core = { path = "../cast-core" }
+cast-hotkey = { path = "../cast-hotkey" }
+cast-ui = { path = "../cast-ui" }
+iced = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
