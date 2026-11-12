@@ -20,6 +20,8 @@ pub struct AppSettings {
     pub hotkey: HotkeyPreference,
     #[serde(default)]
     pub theme: ThemePreference,
+    #[serde(default)]
+    pub clipboard_history: ClipboardHistorySettings,
 }
 
 impl Default for AppSettings {
@@ -29,12 +31,34 @@ impl Default for AppSettings {
             onboarding_complete: false,
             hotkey: HotkeyPreference::default(),
             theme: ThemePreference::default(),
+            clipboard_history: ClipboardHistorySettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardHistorySettings {
+    #[serde(default = "default_capture_enabled")]
+    pub capture_enabled: bool,
+    #[serde(default = "default_retention_days")]
+    pub retention_days: Option<u32>,
+    #[serde(default = "default_max_items")]
+    pub max_items: Option<usize>,
+}
+
+impl Default for ClipboardHistorySettings {
+    fn default() -> Self {
+        Self {
+            capture_enabled: true,
+            retention_days: Some(7),
+            max_items: Some(500),
         }
     }
 }
 
 impl AppSettings {
-    fn hotkey_binding(&self) -> Result<HotkeyBinding, String> {
+    fn validate(&self) -> Result<(), String> {
         if self.version != SETTINGS_VERSION {
             return Err(format!(
                 "Unsupported settings version {} (expected {})",
@@ -42,7 +66,22 @@ impl AppSettings {
             ));
         }
 
-        self.hotkey.to_binding()
+        self.hotkey.to_binding()?;
+        self.clipboard_history.validate()
+    }
+}
+
+impl ClipboardHistorySettings {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.retention_days, Some(1 | 7 | 30) | None) {
+            return Err("Clipboard retention must be 1, 7, or 30 days, or forever".to_string());
+        }
+        if !matches!(self.max_items, Some(100 | 500 | 1000) | None) {
+            return Err(
+                "Clipboard history size must be 100, 500, or 1000 items, or unlimited".to_string(),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -119,7 +158,8 @@ impl SettingsStore {
                 return Err(format!("Could not read {}: {error}", path.display()));
             }
         };
-        let hotkey_binding = settings.hotkey_binding()?;
+        settings.validate()?;
+        let hotkey_binding = settings.hotkey.to_binding()?;
 
         Ok(Self {
             path,
@@ -140,7 +180,8 @@ impl SettingsStore {
     }
 
     pub fn save(&self, settings: AppSettings) -> Result<(), String> {
-        let hotkey_binding = settings.hotkey_binding()?;
+        settings.validate()?;
+        let hotkey_binding = settings.hotkey.to_binding()?;
         let data = serde_json::to_vec_pretty(&settings)
             .map_err(|error| format!("Could not serialize settings: {error}"))?;
 
@@ -260,9 +301,22 @@ fn default_version() -> u32 {
     SETTINGS_VERSION
 }
 
+fn default_capture_enabled() -> bool {
+    true
+}
+
+fn default_retention_days() -> Option<u32> {
+    Some(7)
+}
+
+fn default_max_items() -> Option<usize> {
+    Some(500)
+}
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, HotkeyPreference, SettingsStore, ThemePreference};
+    use super::{
+        AppSettings, ClipboardHistorySettings, HotkeyPreference, SettingsStore, ThemePreference,
+    };
     use std::{
         fs,
         path::PathBuf,
@@ -286,6 +340,28 @@ mod tests {
         assert!(!settings.onboarding_complete);
         assert_eq!(settings.hotkey, HotkeyPreference::default());
         assert_eq!(settings.theme, ThemePreference::System);
+        assert_eq!(
+            settings.clipboard_history,
+            ClipboardHistorySettings::default()
+        );
+    }
+
+    #[test]
+    fn loads_existing_settings_without_clipboard_preferences() {
+        let path = test_path().join("settings.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            r#"{"version":1,"onboardingComplete":true,"hotkey":{"modifiers":["super"],"key":"Space"},"theme":"system"}"#,
+        )
+        .unwrap();
+
+        let settings = SettingsStore::load(path.clone()).unwrap().get().unwrap();
+        assert_eq!(
+            settings.clipboard_history,
+            ClipboardHistorySettings::default()
+        );
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -303,6 +379,14 @@ mod tests {
 
         let mut invalid_settings = store.get().unwrap();
         invalid_settings.hotkey.key = "Unsupported".to_string();
+        assert!(store.save(invalid_settings).is_err());
+
+        let mut invalid_settings = store.get().unwrap();
+        invalid_settings.clipboard_history.retention_days = Some(2);
+        assert!(store.save(invalid_settings).is_err());
+
+        let mut invalid_settings = store.get().unwrap();
+        invalid_settings.clipboard_history.max_items = Some(0);
         assert!(store.save(invalid_settings).is_err());
 
         let mut valid_settings = store.get().unwrap();

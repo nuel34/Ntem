@@ -206,6 +206,39 @@ select {
   gap: 18px;
 }
 
+.clipboard-preferences {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.clipboard-preferences h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.clipboard-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+}
+
+.clipboard-toggle input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.clear-history-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .preference {
   display: grid;
   justify-items: start;

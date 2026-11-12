@@ -16,7 +16,8 @@ type ResultKind =
       SystemControl: {
         action: { control: "Brightness" | "Volume"; percentage: number };
       };
-    };
+    }
+  | { ClipboardHistory: { id: number } };
 
 type ResultItem = {
   title: string;
@@ -38,6 +39,7 @@ export default function App() {
   const [results, setResults] = useState<ResultItem[]>([]);
   const [selected, setSelected] = useState(0);
   const [status, setStatus] = useState("");
+  const [clipboardHistoryCount, setClipboardHistoryCount] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -69,6 +71,22 @@ export default function App() {
 
   useEffect(() => {
     if (view === "launcher") inputRef.current?.focus();
+  }, [view]);
+
+  useEffect(() => {
+    if (view !== "settings") return;
+    let cancelled = false;
+    invoke<number>("clipboard_history_count")
+      .then((count) => {
+        if (!cancelled) setClipboardHistoryCount(count);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setStatus(`Could not load clipboard history: ${String(error)}`);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [view]);
 
   useEffect(() => {
@@ -141,9 +159,20 @@ export default function App() {
   async function activate(item: ResultItem) {
     try {
       await invoke("launch_result", { item });
-      setStatus("Done");
+      setStatus("ClipboardHistory" in item.kind ? "Copied to clipboard" : "Done");
     } catch (error) {
       setStatus(String(error));
+    }
+  }
+
+  async function clearClipboardHistory() {
+    if (!window.confirm("Clear all saved clipboard history? This cannot be undone.")) return;
+    try {
+      await invoke("clear_clipboard_history");
+      setClipboardHistoryCount(0);
+      setStatus("");
+    } catch (error) {
+      setStatus(`Could not clear clipboard history: ${String(error)}`);
     }
   }
 
@@ -230,7 +259,13 @@ export default function App() {
             Close
           </button>
         </div>
-        <Preferences settings={draftSettings} onChange={setDraftSettings} />
+        <Preferences
+          settings={draftSettings}
+          onChange={setDraftSettings}
+          showClipboardSettings
+          clipboardHistoryCount={clipboardHistoryCount}
+          onClearClipboardHistory={() => void clearClipboardHistory()}
+        />
         {status && <p className="status-message">{status}</p>}
         <div className="setup-actions">
           <button
@@ -263,7 +298,7 @@ export default function App() {
           className="search-input"
           onChange={(event) => changeQuery(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Search for apps or commands..."
+          placeholder="Search apps, commands, or type clipboard..."
           value={query}
         />
         <button
@@ -279,7 +314,11 @@ export default function App() {
       {query.trim() && (
         <section aria-label="Search results" className="results">
           {results.length === 0 && !status ? (
-            <p className="empty-message">No results</p>
+            <p className="empty-message">
+              {query.trim().toLowerCase().startsWith("clipboard")
+                ? "No clipboard history yet. Copy text, an image, or files to add them."
+                : "No results"}
+            </p>
           ) : (
             results.map((item, index) => (
               <button

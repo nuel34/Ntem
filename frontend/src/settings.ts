@@ -1,5 +1,7 @@
 export type ThemePreference = "system" | "light" | "dark";
 export type HotkeyModifier = "super" | "ctrl" | "alt" | "shift";
+export type ClipboardRetentionDays = 1 | 7 | 30 | null;
+export type ClipboardMaxItems = 100 | 500 | 1000 | null;
 
 export type AppSettings = {
   version: number;
@@ -9,6 +11,11 @@ export type AppSettings = {
     key: string;
   };
   theme: ThemePreference;
+  clipboardHistory: {
+    captureEnabled: boolean;
+    retentionDays: ClipboardRetentionDays;
+    maxItems: ClipboardMaxItems;
+  };
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -19,6 +26,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
     key: "Space",
   },
   theme: "system",
+  clipboardHistory: {
+    captureEnabled: true,
+    retentionDays: 7,
+    maxItems: 500,
+  },
 };
 
 const supportedKeys = new Set([

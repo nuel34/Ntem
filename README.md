@@ -21,6 +21,7 @@
 - **Search-first UI** — a compact search bar expands to show matching results as you type, with no logo or Quick AI action; supports system, light, and dark themes.
 - **First-run onboarding** — choose the global launcher shortcut and theme before opening the search bar; these preferences can be changed later in Settings.
 - **Settings** — the TypeScript interface edits preferences, while the Rust host validates and persists them in the user's application config directory.
+- **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings.
 
 ---
 
@@ -30,6 +31,7 @@
 - Rust 1.80+ (`rustup` recommended)
 - Node.js and npm
 - WebKitGTK 4.1 and GTK 3 development libraries for the Tauri Linux webview
+- X11 clipboard support or a Wayland compositor with the data-control clipboard protocol for text, rich text, image, and file clipboard history
 - A D-Bus session and a StatusNotifier/AppIndicator-capable desktop tray for the tray indicator
 - Permission to read Linux `/dev/input` devices for global shortcuts; the required access varies by system
 
@@ -138,6 +140,7 @@ Vela/
 | `Enter` | Launch selected result |
 | `Escape` | Close launcher |
 | **Super+Space** | Default launcher shortcut; configurable in Settings |
+| **clipboard** | Search saved clipboard items; add a query after it to filter entries |
 
 ---
 
@@ -145,7 +148,7 @@ Vela/
 
 - [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
 - [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
-- [ ] **Clipboard History** — searchable clipboard ring, persisted across sessions
+- [x] **Clipboard History** — searchable text, rich text, image, and file-reference history, persisted across sessions with configurable retention and size limits
 - [ ] **Snippet Manager** — text snippets with keyword triggers
 - [x] **Calculator** — inline arithmetic evaluation in the search results
 - [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
