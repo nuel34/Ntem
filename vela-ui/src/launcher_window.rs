@@ -2,7 +2,7 @@
 
 use crate::theme;
 use crate::TrayAction;
-use cast_core::{
+use vela_core::{
     app_index::index_applications, command_palette::builtin_commands, ResultItem, ResultKind,
 };
 use iced::{
@@ -33,7 +33,7 @@ pub enum Message {
 
 pub fn run(tray_events: broadcast::Sender<TrayAction>, tray_available: bool) -> iced::Result {
     let hide_to_tray_on_close = tray_available && std::env::var_os("WAYLAND_DISPLAY").is_none();
-    iced::application("Cast", update, view)
+    iced::application("Vela", update, view)
         .subscription(subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(680.0, 480.0),
@@ -140,7 +140,7 @@ fn subscription(state: &LauncherApp) -> iced::Subscription<Message> {
     });
 
     iced::Subscription::batch([
-        iced::Subscription::run_with_id("cast-system-tray-actions", tray_events),
+        iced::Subscription::run_with_id("vela-system-tray-actions", tray_events),
         iced::window::events().map(|(id, event)| Message::WindowEvent(id, event)),
     ])
 }
@@ -251,7 +251,7 @@ fn launch_item(item: &ResultItem) {
             let _ = std::process::Command::new("xdg-open").arg(path).spawn();
         }
         ResultKind::Command { id } => {
-            cast_core::command_palette::run_command(id);
+            vela_core::command_palette::run_command(id);
         }
     }
 }

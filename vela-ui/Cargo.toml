@@ -1,9 +1,11 @@
 [package]
-name = "cast-hotkey"
+name = "vela-ui"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-libc = "0.2"
+vela-core = { path = "../vela-core" }
+fuzzy-matcher = { workspace = true }
+iced = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
