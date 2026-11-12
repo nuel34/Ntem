@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 cast-core = { path = "../cast-core" }
+cast-hotkey = { path = "../cast-hotkey" }
 fuzzy-matcher = { workspace = true }
 iced = { workspace = true }
 tokio = { workspace = true }

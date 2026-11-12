@@ -16,7 +16,7 @@
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Cast from anywhere with **Super+Space** via Linux evdev input events; three-finger touchpad tap is still planned.
+- **Configurable Hotkey Trigger** — choose a global keyboard shortcut in Settings; three-finger touchpad taps are an optional, disabled-by-default trigger.
 - **Raycast-inspired dark UI** — clean, minimal launcher window with rounded corners and a dark indigo accent palette.
 
 ---
@@ -86,7 +86,7 @@ Cast/
 │       ├── app_index.rs        # XDG .desktop file indexer
 │       ├── file_search.rs      # Fuzzy file search
 │       └── command_palette.rs  # Built-in system commands
-├── cast-hotkey/        # Library — global hotkey & touchpad listener (stub)
+├── cast-hotkey/        # Library — configurable global shortcut & optional touchpad listener
 │   └── src/lib.rs
 └── cast-ui/            # Library — iced UI components
     └── src/
@@ -99,7 +99,7 @@ Cast/
 |---|---|
 | `cast` | Binary — wires everything together, starts logging |
 | `cast-core` | Launcher engine: app indexing, file search, command palette |
-| `cast-hotkey` | Global hotkey listener (Super+Space, three-finger tap) |
+| `cast-hotkey` | Global shortcut listener and optional three-finger touchpad tap |
 | `cast-ui` | iced UI: launcher window, theme |
 
 ---
@@ -112,14 +112,18 @@ Cast/
 | `↑` / `↓` | Navigate results |
 | `Enter` | Launch selected result |
 | `Escape` | Close launcher |
-| **Super+Space** | Open launcher (global, active on Linux input devices) |
+| **Super+Space** | Default global shortcut (customizable in Settings) |
+
+Open **Settings** in Cast to change the global shortcut. Shortcuts use a modifier and a key, such as `Ctrl+Alt+K`; supported modifiers are Ctrl, Alt, Shift, and Super. Three-finger touchpad tap detection can be enabled or disabled there and is off by default. Settings are saved in `$XDG_CONFIG_HOME/cast/settings.json` (normally `~/.config/cast/settings.json`).
+
+Global input monitoring reads Linux evdev devices under `/dev/input`; users may need to be granted access to those devices by their distribution's input-device permissions.
 
 ---
 
 ## Roadmap
 
-- [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
-- [ ] **libinput touchpad gestures** — three-finger tap support via libinput (no X11/Wayland dependency)
+- [x] **Configurable hotkeys** — select a modifier shortcut in Settings
+- [x] **Optional touchpad gesture** — three-finger tap detection, disabled by default
 - [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
 - [ ] **Clipboard History** — searchable clipboard ring, persisted across sessions
 - [ ] **Snippet Manager** — text snippets with keyword triggers

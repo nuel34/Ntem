@@ -2,6 +2,7 @@
 //! Entry point: initialises logging, starts the hotkey listener, launches the iced app.
 
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 fn main() {
@@ -12,15 +13,17 @@ fn main() {
     tracing::info!("Starting Cast");
 
     let runtime = Runtime::new().expect("failed to create tokio runtime");
-    let mut hotkey_rx = cast_hotkey::spawn_listener();
+    let settings = match cast_hotkey::load_settings() {
+        Ok(settings) => settings,
+        Err(err) => {
+            tracing::error!(error = %err, "Failed to load hotkey settings; using defaults");
+            cast_hotkey::HotkeySettings::default()
+        }
+    };
+    let (settings_tx, settings_rx) = watch::channel(settings.clone());
 
     runtime.block_on(async {
-        tokio::spawn(async move {
-            while let Some(event) = hotkey_rx.recv().await {
-                tracing::info!("Hotkey trigger received: {:?}", event);
-            }
-        });
-
-        cast_ui::run();
+        let hotkey_events = cast_hotkey::spawn_listener(settings_rx);
+        cast_ui::run(settings, settings_tx, hotkey_events);
     });
 }
