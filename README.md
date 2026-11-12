@@ -7,19 +7,19 @@
 
 ---
 
-## Features
+## Implemented Features
 
-- **App Launcher** — indexes all installed applications from XDG data directories (`.desktop` files), letting you launch any app instantly with fuzzy search.
-- **Fuzzy File Search** — recursively searches your filesystem with skim-style fuzzy matching, surfacing files by name.
-- **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
-- **Built-in Command Palette** — quick access to system commands:
+- **App launcher** — indexes installed applications from XDG `.desktop` files and lets you launch them with fuzzy search.
+- **Built-in commands** — quick access to system commands:
   - 💤 Sleep (suspend)
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Vela from anywhere with **Super+Space** via Linux evdev input events; three-finger touchpad tap is still planned.
-- **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
-- **Raycast-inspired dark UI** — clean, minimal launcher window with rounded corners and a dark indigo accent palette.
+- **Inline calculator** — evaluates arithmetic expressions directly in search results.
+- **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` and press Enter. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
+- **System tray** — show or quit Vela from a StatusNotifier/AppIndicator menu. On X11, closing hides Vela to the tray when available; on Wayland, closing exits because the window backend cannot reliably hide and restore windows.
+- **Dark UI** — a minimal launcher window with a dark indigo accent palette.
+- **Release packaging** — `scripts/build-release.sh` creates a portable archive, Debian package, and Arch package.
 
 ---
 
@@ -88,9 +88,11 @@ Vela/
 │   └── src/
 │       ├── lib.rs
 │       ├── app_index.rs        # XDG .desktop file indexer
-│       ├── file_search.rs      # Fuzzy file search
-│       └── command_palette.rs  # Built-in system commands
-├── vela-hotkey/        # Library — global hotkey & touchpad listener (stub)
+│       ├── calculator.rs      # Inline arithmetic evaluation
+│       ├── command_palette.rs  # Built-in system commands
+│       ├── file_search.rs      # Fuzzy file search engine
+│       └── system_control.rs  # Brightness and volume controls
+├── vela-hotkey/        # Library — global keyboard hotkey listener
 │   └── src/lib.rs
 └── vela-ui/            # Library — iced UI components
     └── src/
@@ -102,8 +104,8 @@ Vela/
 | Crate | Role |
 |---|---|
 | `vela` | Binary — wires everything together, starts logging and system tray |
-| `vela-core` | Launcher engine: app indexing, file search, command palette |
-| `vela-hotkey` | Global hotkey listener (Super+Space, three-finger tap) |
+| `vela-core` | Launcher engine: app indexing, calculator, file search, commands, system controls |
+| `vela-hotkey` | Global keyboard hotkey detection; launcher integration is planned |
 | `vela-ui` | iced UI: launcher window, theme |
 
 ---
@@ -112,17 +114,23 @@ Vela/
 
 | Key | Action |
 |---|---|
-| Type anything | Filter results |
+| Type an app or command name | Filter results |
+| `brightness 50%` | Set display brightness to 50% |
+| `volume 50%` | Set audio volume to 50% |
 | `↑` / `↓` | Navigate results |
 | `Enter` | Launch selected result |
 | `Escape` | Close launcher |
-| **Super+Space** | Open launcher (global, active on Linux input devices) |
 
 ---
 
 ## Roadmap
 
-- [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
+- [x] **Application launcher** — XDG application indexing and fuzzy search
+- [x] **Built-in commands** — sleep, reboot, shutdown, and lock screen
+- [x] **evdev hotkey detection** — detects Super+Space from Linux input events
+- [ ] **Global hotkey integration** — connect Super+Space events to showing or focusing the launcher
+- [ ] **File search integration** — expose the existing fuzzy file-search engine in launcher results
+- [ ] **Customizable hotkeys** — allow users to configure the global shortcut
 - [ ] **libinput touchpad gestures** — three-finger tap support via libinput (no X11/Wayland dependency)
 - [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
 - [ ] **Clipboard History** — searchable clipboard ring, persisted across sessions
@@ -132,6 +140,7 @@ Vela/
 - [ ] **Frecency ranking** — weight results by frequency + recency of launches
 - [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
+- [x] **Release packaging formats** — portable archive, Debian package, and Arch package
 
 ---
 
