@@ -16,7 +16,7 @@
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Vela from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events; three-finger touchpad tap is still planned.
+- **Hotkey Trigger** — open Vela from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
 - **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
 - **Search-first UI** — a compact search bar expands to show matching results as you type, with no logo or Quick AI action; supports system, light, and dark themes.
 - **First-run onboarding** — choose the global launcher shortcut and theme before opening the search bar; these preferences can be changed later in Settings.
@@ -144,7 +144,6 @@ Vela/
 ## Roadmap
 
 - [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
-- [ ] **libinput touchpad gestures** — three-finger tap support via libinput (no X11/Wayland dependency)
 - [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
 - [ ] **Clipboard History** — searchable clipboard ring, persisted across sessions
 - [ ] **Snippet Manager** — text snippets with keyword triggers
