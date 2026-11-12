@@ -24,6 +24,7 @@ pub enum ResultKind {
     Command { id: String },
     Calculation { expression: String, value: f64 },
     SystemControl { action: SystemControlAction },
+    ClipboardHistory { id: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -1,11 +1,16 @@
 //! Vela's Rust host: Linux integration, search, and commands for the TypeScript UI.
 
+mod clipboard_history;
 mod settings;
 mod system_tray;
 
+use arboard::{Clipboard, ImageData};
+use clipboard_history::{ClipboardContent, ClipboardEntry, ClipboardHistoryStore};
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
 use settings::{AppSettings, SettingsStore};
 use std::{
+    borrow::Cow,
+    hash::{Hash, Hasher},
     process::Command as ProcessCommand,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -30,18 +35,59 @@ fn get_settings(store: State<'_, SettingsStore>) -> Result<AppSettings, String> 
 }
 
 #[tauri::command]
-fn save_settings(settings: AppSettings, store: State<'_, SettingsStore>) -> Result<(), String> {
-    store.save(settings)
+fn save_settings(
+    settings: AppSettings,
+    store: State<'_, SettingsStore>,
+    history: State<'_, ClipboardHistoryStore>,
+) -> Result<(), String> {
+    store.save(settings.clone())?;
+    history.list(&settings.clipboard_history).map(|_| ())
 }
 
 #[tauri::command]
-fn search_results(query: String, index: State<'_, LauncherIndex>) -> Vec<ResultItem> {
+fn clipboard_history_count(
+    history: State<'_, ClipboardHistoryStore>,
+    settings: State<'_, SettingsStore>,
+) -> Result<usize, String> {
+    Ok(history.list(&settings.get()?.clipboard_history)?.len())
+}
+
+#[tauri::command]
+fn clear_clipboard_history(history: State<'_, ClipboardHistoryStore>) -> Result<(), String> {
+    history.clear()
+}
+
+#[tauri::command]
+fn search_results(
+    query: String,
+    index: State<'_, LauncherIndex>,
+    history: State<'_, ClipboardHistoryStore>,
+    settings: State<'_, SettingsStore>,
+) -> Result<Vec<ResultItem>, String> {
     if query.trim().is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
+    }
+
+    let trimmed_query = query.trim();
+    let lowercase_query = trimmed_query.to_ascii_lowercase();
+    if lowercase_query == "clipboard" || lowercase_query.starts_with("clipboard ") {
+        let clipboard_filter = trimmed_query
+            .get("clipboard".len()..)
+            .unwrap_or_default()
+            .trim();
+        return search_clipboard(
+            if clipboard_filter.eq_ignore_ascii_case("history") {
+                ""
+            } else {
+                clipboard_filter
+            },
+            &history,
+            &settings.get()?.clipboard_history,
+        );
     }
 
     if let Some(action) = vela_core::system_control::parse_query(&query) {
-        return vec![vela_core::system_control::result_item(action)];
+        return Ok(vec![vela_core::system_control::result_item(action)]);
     }
 
     let matcher = SkimMatcherV2::default();
@@ -83,11 +129,111 @@ fn search_results(query: String, index: State<'_, LauncherIndex>) -> Vec<ResultI
         }
     }
 
-    results
+    Ok(results)
+}
+
+fn search_clipboard(
+    query: &str,
+    history: &ClipboardHistoryStore,
+    settings: &settings::ClipboardHistorySettings,
+) -> Result<Vec<ResultItem>, String> {
+    let entries = history.list(settings)?;
+    let matcher = SkimMatcherV2::default();
+    let mut matching_entries = entries
+        .into_iter()
+        .filter_map(|entry| {
+            let searchable_text = clipboard_search_text(&entry.content);
+            let score = if query.is_empty() {
+                0
+            } else {
+                matcher.fuzzy_match(&searchable_text, query)?
+            };
+            Some((score, entry))
+        })
+        .collect::<Vec<_>>();
+    matching_entries.sort_by(|(left_score, left), (right_score, right)| {
+        right_score
+            .cmp(left_score)
+            .then_with(|| right.copied_at.cmp(&left.copied_at))
+    });
+
+    Ok(matching_entries
+        .into_iter()
+        .take(20)
+        .map(|(_, entry): (i64, ClipboardEntry)| {
+            let (title, content_type) = match &entry.content {
+                ClipboardContent::Text { text } => (preview_text(text), "Text".to_string()),
+                ClipboardContent::Html { text, .. } => (
+                    text.as_deref()
+                        .map(preview_text)
+                        .unwrap_or_else(|| "Rich text".to_string()),
+                    "Rich text".to_string(),
+                ),
+                ClipboardContent::Files { paths } => {
+                    let first_name = paths
+                        .first()
+                        .and_then(|path| path.file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "File".to_string());
+                    let title = if paths.len() > 1 {
+                        format!("{first_name} + {} files", paths.len() - 1)
+                    } else {
+                        first_name
+                    };
+                    (title, "Files".to_string())
+                }
+                ClipboardContent::Image { width, height, .. } => {
+                    (format!("Image ({width} × {height})"), "Image".to_string())
+                }
+            };
+            let subtitle = match &entry.content {
+                ClipboardContent::Files { paths } => format!(
+                    "{} file{} — press Enter to copy",
+                    paths.len(),
+                    if paths.len() == 1 { "" } else { "s" }
+                ),
+                ClipboardContent::Image { .. } => "Image — press Enter to copy".to_string(),
+                _ => format!("{content_type} — press Enter to copy"),
+            };
+            ResultItem {
+                title,
+                subtitle: Some(subtitle),
+                kind: ResultKind::ClipboardHistory { id: entry.id },
+            }
+        })
+        .collect())
+}
+
+fn clipboard_search_text(content: &ClipboardContent) -> String {
+    match content {
+        ClipboardContent::Text { text } => text.clone(),
+        ClipboardContent::Html { html, text } => text.clone().unwrap_or_else(|| html.clone()),
+        ClipboardContent::Files { paths } => paths
+            .iter()
+            .map(|path| path.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" "),
+        ClipboardContent::Image { width, height, .. } => format!("image {width} {height}"),
+    }
+}
+
+fn preview_text(text: &str) -> String {
+    let first_line = text.lines().next().unwrap_or_default();
+    let preview = first_line.chars().take(96).collect::<String>();
+    if first_line.chars().count() > 96 {
+        format!("{preview}...")
+    } else if preview.is_empty() {
+        "Text".to_string()
+    } else {
+        preview
+    }
 }
 
 #[tauri::command]
-async fn launch_result(item: ResultItem) -> Result<(), String> {
+async fn launch_result(
+    item: ResultItem,
+    history: State<'_, ClipboardHistoryStore>,
+) -> Result<(), String> {
     match item.kind {
         ResultKind::Application { exec, .. } => {
             let clean = exec
@@ -115,6 +261,185 @@ async fn launch_result(item: ResultItem) -> Result<(), String> {
         ResultKind::SystemControl { action } => vela_core::system_control::apply(action)
             .await
             .map_err(|error| error.to_string()),
+        ResultKind::ClipboardHistory { id, .. } => {
+            let entry = history.get(id)?;
+            let image_data = if matches!(&entry.content, ClipboardContent::Image { .. }) {
+                Some(history.image_data(&entry)?)
+            } else {
+                None
+            };
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut clipboard = Clipboard::new()
+                    .map_err(|error| format!("Could not access system clipboard: {error}"))?;
+                match entry.content {
+                    ClipboardContent::Text { text } => clipboard.set_text(text),
+                    ClipboardContent::Html { html, text } => clipboard.set().html(html, text),
+                    ClipboardContent::Files { paths } => clipboard.set().file_list(&paths),
+                    ClipboardContent::Image { .. } => {
+                        let (width, height, bytes) = image_data
+                            .ok_or_else(|| "Clipboard image data is unavailable".to_string())?;
+                        clipboard.set_image(ImageData {
+                            width,
+                            height,
+                            bytes: Cow::Owned(bytes),
+                        })
+                    }
+                }
+                .map_err(|error| format!("Could not copy clipboard item: {error}"))
+            })
+            .await
+            .map_err(|error| format!("Clipboard task failed: {error}"))?
+        }
+    }
+}
+
+fn start_clipboard_watcher(app_handle: tauri::AppHandle) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("vela-clipboard-history".to_string())
+        .spawn(move || {
+            let mut clipboard = None;
+            let mut previous_content = None;
+            let mut initialization_warning_logged = false;
+            let mut was_enabled = false;
+
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let capture_enabled = match app_handle.state::<SettingsStore>().get() {
+                    Ok(settings) => settings.clipboard_history.capture_enabled,
+                    Err(error) => {
+                        tracing::error!(%error, "Could not read clipboard settings");
+                        continue;
+                    }
+                };
+                if !capture_enabled {
+                    previous_content = None;
+                    was_enabled = false;
+                    continue;
+                }
+
+                if clipboard.is_none() {
+                    match Clipboard::new() {
+                        Ok(context) => {
+                            clipboard = Some(context);
+                            initialization_warning_logged = false;
+                        }
+                        Err(error) => {
+                            if !initialization_warning_logged {
+                                tracing::warn!(%error, "Clipboard unavailable; retrying");
+                                initialization_warning_logged = true;
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            continue;
+                        }
+                    }
+                }
+
+                let Some(context) = clipboard.as_mut() else {
+                    continue;
+                };
+                if !was_enabled {
+                    previous_content = read_clipboard(context).map(|payload| payload.content);
+                    was_enabled = true;
+                    continue;
+                }
+                if let Some(payload) = read_clipboard(context) {
+                    if previous_content.as_ref() != Some(&payload.content) {
+                        previous_content = Some(payload.content.clone());
+                        let preferences = match app_handle.state::<SettingsStore>().get() {
+                            Ok(settings) => settings.clipboard_history,
+                            Err(error) => {
+                                tracing::error!(%error, "Could not read clipboard settings");
+                                continue;
+                            }
+                        };
+                        let history = app_handle.state::<ClipboardHistoryStore>();
+                        let result = match payload.content {
+                            ClipboardContent::Text { text } => {
+                                history.record_text(text, &preferences)
+                            }
+                            ClipboardContent::Html { html, text } => {
+                                history.record_html(html, text, &preferences)
+                            }
+                            ClipboardContent::Files { paths } => {
+                                history.record_files(paths, &preferences)
+                            }
+                            ClipboardContent::Image { width, height, .. } => {
+                                match payload.image_bytes.as_deref() {
+                                    Some(bytes) => {
+                                        history.record_image(width, height, bytes, &preferences)
+                                    }
+                                    None => Err("Clipboard image data is unavailable".to_string()),
+                                }
+                            }
+                        };
+                        if let Err(error) = result {
+                            tracing::error!(%error, "Could not save clipboard history item");
+                        }
+                    }
+                }
+            }
+        })
+        .map(|_| ())
+        .map_err(|error| format!("Could not start clipboard history watcher: {error}"))
+}
+
+struct ClipboardPayload {
+    content: ClipboardContent,
+    image_bytes: Option<Vec<u8>>,
+}
+
+fn read_clipboard(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
+    if let Ok(paths) = clipboard.get().file_list() {
+        if !paths.is_empty() {
+            return Some(ClipboardPayload {
+                content: ClipboardContent::Files { paths },
+                image_bytes: None,
+            });
+        }
+    }
+
+    if let Ok(image) = clipboard.get().image() {
+        let bytes = image.bytes.into_owned();
+        let (width, height) = (image.width, image.height);
+        let fingerprint = {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            width.hash(&mut hasher);
+            height.hash(&mut hasher);
+            bytes.hash(&mut hasher);
+            hasher.finish()
+        };
+        return Some(ClipboardPayload {
+            content: ClipboardContent::Image {
+                width,
+                height,
+                fingerprint,
+            },
+            image_bytes: Some(bytes),
+        });
+    }
+
+    if let Ok(html) = clipboard.get().html() {
+        if !html.trim().is_empty() {
+            return Some(ClipboardPayload {
+                content: ClipboardContent::Html {
+                    html,
+                    text: clipboard.get_text().ok(),
+                },
+                image_bytes: None,
+            });
+        }
+    }
+
+    match clipboard.get_text() {
+        Ok(text) if !text.trim().is_empty() => Some(ClipboardPayload {
+            content: ClipboardContent::Text { text },
+            image_bytes: None,
+        }),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::trace!(%error, "No supported content available from system clipboard");
+            None
+        }
     }
 }
 
@@ -140,7 +465,20 @@ fn main() {
             let settings_store =
                 SettingsStore::load(settings_path).map_err(std::io::Error::other)?;
             let hotkey_binding = settings_store.hotkey_binding();
+            let clipboard_settings = settings_store
+                .get()
+                .map_err(std::io::Error::other)?
+                .clipboard_history;
             app.manage(settings_store);
+
+            let history_path = app.path().app_data_dir()?.join("clipboard-history.json");
+            let history =
+                ClipboardHistoryStore::load(history_path).map_err(std::io::Error::other)?;
+            history
+                .list(&clipboard_settings)
+                .map_err(std::io::Error::other)?;
+            app.manage(history);
+            start_clipboard_watcher(app.handle().clone()).map_err(std::io::Error::other)?;
 
             match system_tray::setup(app) {
                 Ok(()) => setup_tray_available.store(true, Ordering::Relaxed),
@@ -180,6 +518,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            clipboard_history_count,
+            clear_clipboard_history,
             search_results,
             launch_result
         ])
