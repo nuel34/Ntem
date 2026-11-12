@@ -2,15 +2,15 @@
 
 use crate::theme;
 use crate::TrayAction;
-use vela_core::{
-    app_index::index_applications, command_palette::builtin_commands, ResultItem, ResultKind,
-};
-use vela_hotkey::{HotkeyEvent, HotkeySettings};
 use iced::{
     widget::{button, checkbox, column, container, row, scrollable, text, text_input, Column},
     Alignment, Color, Element, Length, Task, Theme,
 };
 use tokio::sync::{broadcast, watch};
+use vela_core::{
+    app_index::index_applications, command_palette::builtin_commands, ResultItem, ResultKind,
+};
+use vela_hotkey::{HotkeyEvent, HotkeySettings};
 
 /// Top-level iced state.
 #[derive(Debug, Clone)]
