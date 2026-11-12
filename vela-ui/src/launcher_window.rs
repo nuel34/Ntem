@@ -9,7 +9,7 @@ use iced::{
 use tokio::sync::broadcast;
 use vela_core::{
     app_index::index_applications, calculator, command_palette::builtin_commands, ResultItem,
-    ResultKind,
+    ResultKind, SystemControlAction,
 };
 
 /// Top-level iced state.
@@ -21,6 +21,7 @@ pub struct LauncherApp {
     app_index: Vec<ResultItem>,
     tray_events: broadcast::Sender<TrayAction>,
     hide_to_tray_on_close: bool,
+    status: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +29,10 @@ pub enum Message {
     QueryChanged(String),
     ResultSelected(usize),
     Launch(usize),
+    ControlFinished {
+        action: SystemControlAction,
+        result: Result<(), String>,
+    },
     TrayAction(TrayAction),
     WindowEvent(iced::window::Id, iced::window::Event),
 }
@@ -64,6 +69,7 @@ impl LauncherApp {
             app_index,
             tray_events,
             hide_to_tray_on_close,
+            status: None,
         }
     }
 
@@ -80,6 +86,10 @@ impl LauncherApp {
             .cloned()
             .chain(builtin_commands().into_iter())
             .collect();
+
+        if let Some(action) = vela_core::system_control::parse_query(query) {
+            return vec![vela_core::system_control::result_item(action)];
+        }
 
         let mut results: Vec<(i64, ResultItem)> = all
             .iter()
@@ -126,6 +136,7 @@ fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
         Message::QueryChanged(q) => {
             state.query = q.clone();
             state.selected = 0;
+            state.status = None;
             state.results = state.search(&q);
         }
         Message::ResultSelected(i) => {
@@ -133,9 +144,42 @@ fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
         }
         Message::Launch(i) => {
             if let Some(item) = state.results.get(i) {
+                if let ResultKind::SystemControl { action } = &item.kind {
+                    let action = *action;
+                    state.status = Some(format!(
+                        "Setting {} to {}%...",
+                        action.control.label(),
+                        action.percentage
+                    ));
+                    return Task::perform(
+                        vela_core::system_control::apply(action),
+                        move |result| Message::ControlFinished {
+                            action,
+                            result: result.map_err(|error| error.to_string()),
+                        },
+                    );
+                }
                 launch_item(item);
             }
         }
+        Message::ControlFinished { action, result } => match result {
+            Ok(()) => {
+                state.status = Some(format!(
+                    "Set {} to {}%",
+                    action.control.label(),
+                    action.percentage
+                ));
+            }
+            Err(error) => {
+                tracing::error!(
+                    control = action.control.label(),
+                    percentage = action.percentage,
+                    %error,
+                    "Failed to apply system control"
+                );
+                state.status = Some(format!("Could not set {}: {error}", action.control.label()));
+            }
+        },
         Message::TrayAction(action) => match action {
             TrayAction::Show => return set_window_visible(true),
             TrayAction::Quit => return close_window(),
@@ -200,7 +244,7 @@ fn close_window() -> Task<Message> {
 }
 
 fn view(state: &LauncherApp) -> Element<'_, Message> {
-    let search_bar = text_input("Search apps, files, commands…", &state.query)
+    let search_bar = text_input("Search apps, files, commands, or controls…", &state.query)
         .on_input(Message::QueryChanged)
         .padding(14)
         .size(20);
@@ -243,7 +287,11 @@ fn view(state: &LauncherApp) -> Element<'_, Message> {
                 }))
             });
 
-    let content = column![search_bar, scrollable(result_rows).height(Length::Fill)].spacing(0);
+    let mut content = column![search_bar, scrollable(result_rows).height(Length::Fill)].spacing(0);
+    if let Some(status) = &state.status {
+        content =
+            content.push(container(text(status).color(theme::TEXT_SECONDARY).size(12)).padding(10));
+    }
 
     container(content)
         .width(Length::Fill)
@@ -281,5 +329,6 @@ fn launch_item(item: &ResultItem) {
             vela_core::command_palette::run_command(id);
         }
         ResultKind::Calculation { .. } => {}
+        ResultKind::SystemControl { .. } => {}
     }
 }

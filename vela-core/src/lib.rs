@@ -4,6 +4,7 @@ pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
 pub mod file_search;
+pub mod system_control;
 
 /// A single result item shown in the launcher.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -22,4 +23,26 @@ pub enum ResultKind {
     File { path: std::path::PathBuf },
     Command { id: String },
     Calculation { expression: String, value: f64 },
+    SystemControl { action: SystemControlAction },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SystemControl {
+    Brightness,
+    Volume,
+}
+
+impl SystemControl {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Brightness => "brightness",
+            Self::Volume => "volume",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SystemControlAction {
+    pub control: SystemControl,
+    pub percentage: u8,
 }

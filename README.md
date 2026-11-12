@@ -11,6 +11,7 @@
 
 - **App Launcher** — indexes all installed applications from XDG data directories (`.desktop` files), letting you launch any app instantly with fuzzy search.
 - **Fuzzy File Search** — recursively searches your filesystem with skim-style fuzzy matching, surfacing files by name.
+- **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
 - **Built-in Command Palette** — quick access to system commands:
   - 💤 Sleep (suspend)
   - 🔁 Reboot
@@ -130,6 +131,7 @@ Vela/
 - [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [ ] **Frecency ranking** — weight results by frequency + recency of launches
 - [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
+- [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
 
 ---
 
