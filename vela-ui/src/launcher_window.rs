@@ -12,6 +12,10 @@ use vela_core::{
     ResultKind, SystemControlAction,
 };
 
+const WINDOW_WIDTH: f32 = 760.0;
+const COLLAPSED_HEIGHT: f32 = 64.0;
+const EXPANDED_HEIGHT: f32 = 480.0;
+
 /// Top-level iced state.
 #[derive(Debug, Clone)]
 pub struct LauncherApp {
@@ -42,7 +46,7 @@ pub fn run(tray_events: broadcast::Sender<TrayAction>, tray_available: bool) -> 
     iced::application("Vela", update, view)
         .subscription(subscription)
         .window(iced::window::Settings {
-            size: iced::Size::new(680.0, 480.0),
+            size: iced::Size::new(WINDOW_WIDTH, COLLAPSED_HEIGHT),
             resizable: false,
             decorations: false,
             transparent: true,
@@ -64,7 +68,7 @@ impl LauncherApp {
         tracing::info!("Indexed {} applications", app_index.len());
         Self {
             query: String::new(),
-            results: app_index.clone(),
+            results: Vec::new(),
             selected: 0,
             app_index,
             tray_events,
@@ -74,8 +78,8 @@ impl LauncherApp {
     }
 
     fn search(&self, query: &str) -> Vec<ResultItem> {
-        if query.is_empty() {
-            return self.app_index.clone();
+        if query.trim().is_empty() {
+            return Vec::new();
         }
         use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
 
@@ -134,10 +138,19 @@ impl LauncherApp {
 fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
     match message {
         Message::QueryChanged(q) => {
+            let was_empty = state.query.trim().is_empty();
+            let is_empty = q.trim().is_empty();
             state.query = q.clone();
             state.selected = 0;
             state.status = None;
             state.results = state.search(&q);
+            if was_empty != is_empty {
+                return resize_launcher(if is_empty {
+                    COLLAPSED_HEIGHT
+                } else {
+                    EXPANDED_HEIGHT
+                });
+            }
         }
         Message::ResultSelected(i) => {
             state.selected = i;
@@ -243,11 +256,33 @@ fn close_window() -> Task<Message> {
     })
 }
 
+fn resize_launcher(height: f32) -> Task<Message> {
+    iced::window::get_latest().then(move |id| {
+        if let Some(id) = id {
+            iced::window::resize(id, iced::Size::new(WINDOW_WIDTH, height))
+        } else {
+            Task::none()
+        }
+    })
+}
+
 fn view(state: &LauncherApp) -> Element<'_, Message> {
-    let search_bar = text_input("Search apps, files, commands, or controls…", &state.query)
+    let search_bar = text_input("Search for apps or commands…", &state.query)
         .on_input(Message::QueryChanged)
-        .padding(14)
-        .size(20);
+        .padding([12, 16])
+        .size(18)
+        .style(|_theme, _status| iced::widget::text_input::Style {
+            background: iced::Background::Color(theme::SURFACE),
+            border: iced::Border {
+                radius: 10.0.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
+            },
+            icon: theme::TEXT_SECONDARY,
+            placeholder: theme::TEXT_SECONDARY,
+            value: theme::TEXT_PRIMARY,
+            selection: theme::ACCENT,
+        });
 
     let result_rows: Column<Message> =
         state
@@ -287,7 +322,17 @@ fn view(state: &LauncherApp) -> Element<'_, Message> {
                 }))
             });
 
-    let mut content = column![search_bar, scrollable(result_rows).height(Length::Fill)].spacing(0);
+    let mut content = column![container(search_bar).padding(6)].spacing(0);
+    if !state.query.trim().is_empty() {
+        if state.results.is_empty() {
+            content = content.push(
+                container(text("No results").color(theme::TEXT_SECONDARY).size(14))
+                    .padding([16, 12]),
+            );
+        } else {
+            content = content.push(scrollable(result_rows).height(Length::Fill));
+        }
+    }
     if let Some(status) = &state.status {
         content =
             content.push(container(text(status).color(theme::TEXT_SECONDARY).size(12)).padding(10));

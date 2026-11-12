@@ -19,7 +19,7 @@
   - 🔒 Lock Screen
 - **Hotkey Trigger** — open Vela from anywhere with **Super+Space** via Linux evdev input events; three-finger touchpad tap is still planned.
 - **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
-- **Raycast-inspired dark UI** — clean, minimal launcher window with rounded corners and a dark indigo accent palette.
+- **Search-first dark UI** — a compact search bar expands to show matching results as you type, with no logo or Quick AI action.
 
 ---
 
