@@ -13,3 +13,4 @@ freedesktop_entry_parser = "2.0.1"
 xdg = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ksni = "0.3.7"
