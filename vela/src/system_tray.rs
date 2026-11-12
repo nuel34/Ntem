@@ -1,12 +1,12 @@
-use cast_ui::TrayAction;
+use vela_ui::TrayAction;
 use ksni::{menu::StandardItem, MenuItem, Tray, TrayMethods};
 use tokio::sync::broadcast;
 
-pub struct CastTray {
+pub struct VelaTray {
     events: broadcast::Sender<TrayAction>,
 }
 
-impl CastTray {
+impl VelaTray {
     pub async fn start(
         events: broadcast::Sender<TrayAction>,
     ) -> Result<ksni::Handle<Self>, ksni::Error> {
@@ -20,13 +20,13 @@ impl CastTray {
     }
 }
 
-impl Tray for CastTray {
+impl Tray for VelaTray {
     fn id(&self) -> String {
-        "cast".to_string()
+        "vela".to_string()
     }
 
     fn title(&self) -> String {
-        "Cast".to_string()
+        "Vela".to_string()
     }
 
     fn icon_name(&self) -> String {
@@ -40,7 +40,7 @@ impl Tray for CastTray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
-                label: "Show Cast".to_string(),
+                label: "Show Vela".to_string(),
                 icon_name: "system-search".to_string(),
                 activate: Box::new(|tray: &mut Self| tray.send_action(TrayAction::Show)),
                 ..Default::default()
@@ -63,9 +63,9 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn activation_requests_showing_cast() {
+    async fn activation_requests_showing_vela() {
         let (events, mut receiver) = broadcast::channel(1);
-        let mut tray = CastTray { events };
+        let mut tray = VelaTray { events };
 
         tray.activate(0, 0);
 

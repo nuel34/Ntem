@@ -1,4 +1,4 @@
-//! cast-core: launcher engine, app indexing, file search, and command palette logic.
+//! vela-core: launcher engine, app indexing, file search, and command palette logic.
 
 pub mod app_index;
 pub mod command_palette;

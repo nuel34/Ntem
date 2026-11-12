@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["cast", "cast-core", "cast-hotkey", "cast-ui"]
+members = ["vela", "vela-core", "vela-hotkey", "vela-ui"]
 
 [workspace.dependencies]
 iced = { version = "0.13", features = ["tokio", "advanced", "image"] }

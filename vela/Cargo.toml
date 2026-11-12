@@ -1,12 +1,12 @@
 [package]
-name = "cast"
+name = "vela"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-cast-core = { path = "../cast-core" }
-cast-hotkey = { path = "../cast-hotkey" }
-cast-ui = { path = "../cast-ui" }
+vela-core = { path = "../vela-core" }
+vela-hotkey = { path = "../vela-hotkey" }
+vela-ui = { path = "../vela-ui" }
 iced = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
