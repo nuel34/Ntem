@@ -8,7 +8,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 fuzzy-matcher = { workspace = true }
 walkdir = { workspace = true }
-freedesktop-entry-parser = { workspace = true }
+freedesktop_entry_parser = { workspace = true }
 xdg = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

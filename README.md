@@ -16,7 +16,7 @@
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** *(coming soon)* — open Cast from anywhere with **Super+Space** or a **three-finger touchpad tap** (via evdev/libinput).
+- **Hotkey Trigger** — open Cast from anywhere with **Super+Space** via Linux evdev input events; three-finger touchpad tap is still planned.
 - **Raycast-inspired dark UI** — clean, minimal launcher window with rounded corners and a dark indigo accent palette.
 
 ---
@@ -36,6 +36,20 @@ cargo build --release
 ```
 
 The compiled binary will be at `target/release/cast`.
+
+## Release Packaging
+
+The project is designed to run on Ubuntu, Debian, Arch, and other Linux distributions by producing a portable release archive plus distro-native package artifacts from the same build.
+
+```bash
+./scripts/build-release.sh
+```
+
+This creates:
+
+- `dist/cast-<version>-linux-<arch>.tar.gz` — portable Linux build
+- `dist/cast_<version>_<arch>.deb` — Debian/Ubuntu package
+- `dist/cast-<version>-<arch>-arch.pkg.tar.zst` — Arch package
 
 ---
 
@@ -98,13 +112,14 @@ Cast/
 | `↑` / `↓` | Navigate results |
 | `Enter` | Launch selected result |
 | `Escape` | Close launcher |
-| **Super+Space** | Open launcher (global, coming soon) |
+| **Super+Space** | Open launcher (global, active on Linux input devices) |
 
 ---
 
 ## Roadmap
 
-- [ ] **evdev + libinput hotkey wiring** — real Super+Space detection via `/dev/input` and three-finger tap via libinput (no X11/Wayland dependency)
+- [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
+- [ ] **libinput touchpad gestures** — three-finger tap support via libinput (no X11/Wayland dependency)
 - [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
 - [ ] **Clipboard History** — searchable clipboard ring, persisted across sessions
 - [ ] **Snippet Manager** — text snippets with keyword triggers

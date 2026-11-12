@@ -1,5 +1,6 @@
 //! Main launcher window: search bar + result list.
 
+use crate::theme;
 use cast_core::{
     app_index::index_applications,
     command_palette::builtin_commands,
@@ -7,11 +8,11 @@ use cast_core::{
 };
 use iced::{
     widget::{column, container, scrollable, text, text_input, Column},
-    Application, Color, Command, Element, Length, Theme,
+    Color, Element, Length, Task, Theme,
 };
-use crate::theme;
 
-/// Top-level iced Application state.
+/// Top-level iced state.
+#[derive(Debug, Clone)]
 pub struct LauncherApp {
     query: String,
     results: Vec<ResultItem>,
@@ -26,128 +27,126 @@ pub enum Message {
     Launch(usize),
 }
 
-impl Application for LauncherApp {
-    type Executor = iced::executor::Default;
-    type Message = Message;
-    type Theme = Theme;
-    type Flags = ();
-
-    fn new(_flags: ()) -> (Self, Command<Message>) {
-        let app_index = index_applications();
-        tracing::info!("Indexed {} applications", app_index.len());
-        (
-            Self {
-                query: String::new(),
-                results: app_index.clone(),
-                selected: 0,
-                app_index,
-            },
-            Command::none(),
-        )
-    }
-
-    fn title(&self) -> String {
-        "Cast".to_string()
-    }
-
-    fn update(&mut self, message: Message) -> Command<Message> {
-        match message {
-            Message::QueryChanged(q) => {
-                self.query = q.clone();
-                self.selected = 0;
-                self.results = self.search(&q);
-            }
-            Message::ResultSelected(i) => {
-                self.selected = i;
-            }
-            Message::Launch(i) => {
-                if let Some(item) = self.results.get(i) {
-                    launch_item(item);
-                }
-            }
-        }
-        Command::none()
-    }
-
-    fn view(&self) -> Element<Message> {
-        let search_bar = text_input("Search apps, files, commands…", &self.query)
-            .on_input(Message::QueryChanged)
-            .padding(14)
-            .size(20);
-
-        let result_rows: Column<Message> = self.results.iter().enumerate().fold(
-            Column::new().spacing(2),
-            |col, (i, item)| {
-                let is_selected = i == self.selected;
-                let title_color = if is_selected { theme::ACCENT } else { theme::TEXT_PRIMARY };
-                let row = column![
-                    text(&item.title).color(title_color).size(15),
-                    text(item.subtitle.as_deref().unwrap_or("")).color(theme::TEXT_SECONDARY).size(12),
-                ]
-                .padding([6, 12])
-                .spacing(2);
-
-                col.push(
-                    container(row)
-                        .width(Length::Fill)
-                        .style(move |_theme| {
-                            let bg = if is_selected { theme::SURFACE } else { Color::TRANSPARENT };
-                            iced::widget::container::Style {
-                                background: Some(iced::Background::Color(bg)),
-                                border: iced::Border {
-                                    radius: 6.0.into(),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            }
-                        }),
-                )
-            },
-        );
-
-        let content = column![
-            search_bar,
-            scrollable(result_rows).height(Length::Fill),
-        ]
-        .spacing(0);
-
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_theme| iced::widget::container::Style {
-                background: Some(iced::Background::Color(theme::BACKGROUND)),
-                border: iced::Border {
-                    radius: 12.0.into(),
-                    color: theme::BORDER,
-                    width: 1.0,
-                },
-                ..Default::default()
-            })
-            .into()
-    }
-
-    fn theme(&self) -> Theme {
-        Theme::Dark
-    }
+pub fn run() -> iced::Result {
+    iced::application("Cast", update, view)
+        .window(iced::window::Settings {
+            size: iced::Size::new(680.0, 480.0),
+            resizable: false,
+            decorations: false,
+            transparent: true,
+            ..Default::default()
+        })
+        .theme(|_| Theme::Dark)
+        .run_with(|| (LauncherApp::new(), Task::none()))
 }
 
 impl LauncherApp {
+    fn new() -> Self {
+        let app_index = index_applications();
+        tracing::info!("Indexed {} applications", app_index.len());
+        Self {
+            query: String::new(),
+            results: app_index.clone(),
+            selected: 0,
+            app_index,
+        }
+    }
+
     fn search(&self, query: &str) -> Vec<ResultItem> {
         if query.is_empty() {
             return self.app_index.clone();
         }
         use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
+
         let matcher = SkimMatcherV2::default();
-        let mut all: Vec<ResultItem> = self.app_index.iter().cloned()
+        let all: Vec<ResultItem> = self
+            .app_index
+            .iter()
+            .cloned()
             .chain(builtin_commands().into_iter())
             .collect();
+
         let mut results: Vec<(i64, ResultItem)> = all
             .iter()
             .filter_map(|item| matcher.fuzzy_match(&item.title, query).map(|s| (s, item.clone())))
             .collect();
+
         results.sort_by(|a, b| b.0.cmp(&a.0));
-        results.into_iter().take(20).map(|(_, i)| i).collect()
+        results.into_iter().take(20).map(|(_, item)| item).collect()
     }
+}
+
+fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
+    match message {
+        Message::QueryChanged(q) => {
+            state.query = q.clone();
+            state.selected = 0;
+            state.results = state.search(&q);
+        }
+        Message::ResultSelected(i) => {
+            state.selected = i;
+        }
+        Message::Launch(i) => {
+            if let Some(item) = state.results.get(i) {
+                launch_item(item);
+            }
+        }
+    }
+
+    Task::none()
+}
+
+fn view(state: &LauncherApp) -> Element<'_, Message> {
+    let search_bar = text_input("Search apps, files, commands…", &state.query)
+        .on_input(Message::QueryChanged)
+        .padding(14)
+        .size(20);
+
+    let result_rows: Column<Message> = state.results.iter().enumerate().fold(
+        Column::new().spacing(2),
+        |col, (i, item)| {
+            let is_selected = i == state.selected;
+            let title_color = if is_selected { theme::ACCENT } else { theme::TEXT_PRIMARY };
+            let row = column![
+                text(&item.title).color(title_color).size(15),
+                text(item.subtitle.as_deref().unwrap_or("")).color(theme::TEXT_SECONDARY).size(12),
+            ]
+            .padding([6, 12])
+            .spacing(2);
+
+            col.push(
+                container(row)
+                    .width(Length::Fill)
+                    .style(move |_theme| {
+                        let bg = if is_selected { theme::SURFACE } else { Color::TRANSPARENT };
+                        iced::widget::container::Style {
+                            background: Some(iced::Background::Color(bg)),
+                            border: iced::Border {
+                                radius: 6.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }
+                    }),
+            )
+        },
+    );
+
+    let content = column![search_bar, scrollable(result_rows).height(Length::Fill)].spacing(0);
+
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_theme| iced::widget::container::Style {
+            background: Some(iced::Background::Color(theme::BACKGROUND)),
+            border: iced::Border {
+                radius: 12.0.into(),
+                color: theme::BORDER,
+                width: 1.0,
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 fn launch_item(item: &ResultItem) {
