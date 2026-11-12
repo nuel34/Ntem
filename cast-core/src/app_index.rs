@@ -25,11 +25,31 @@ pub fn index_applications() -> Vec<ResultItem> {
             .filter(|e| e.path().extension().map(|x| x == "desktop").unwrap_or(false))
         {
             if let Ok(parsed) = parse_entry(entry.path()) {
-                let section = parsed.section("Desktop Entry");
-                let name = section.attr("Name").unwrap_or_default().to_string();
-                let exec = section.attr("Exec").unwrap_or_default().to_string();
-                let icon = section.attr("Icon").map(|s| s.to_string());
-                let no_display = section.attr("NoDisplay").map(|s| s == "true").unwrap_or(false);
+                let Some(section) = parsed.section("Desktop Entry") else {
+                    continue;
+                };
+                let name = section
+                    .attr("Name")
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let exec = section
+                    .attr("Exec")
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let icon = section
+                    .attr("Icon")
+                    .first()
+                    .map(String::as_str)
+                    .map(str::to_string);
+                let no_display = section
+                    .attr("NoDisplay")
+                    .first()
+                    .map(|s| s == "true")
+                    .unwrap_or(false);
                 if no_display || name.is_empty() {
                     continue;
                 }
