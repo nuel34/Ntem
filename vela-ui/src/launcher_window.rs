@@ -19,6 +19,7 @@ pub struct LauncherApp {
     results: Vec<ResultItem>,
     selected: usize,
     app_index: Vec<ResultItem>,
+    commands: Vec<ResultItem>,
     tray_events: broadcast::Sender<TrayAction>,
     hide_to_tray_on_close: bool,
     status: Option<String>,
@@ -61,12 +62,14 @@ pub fn run(tray_events: broadcast::Sender<TrayAction>, tray_available: bool) -> 
 impl LauncherApp {
     fn new(tray_events: broadcast::Sender<TrayAction>, hide_to_tray_on_close: bool) -> Self {
         let app_index = index_applications();
+        let commands = builtin_commands();
         tracing::info!("Indexed {} applications", app_index.len());
         Self {
             query: String::new(),
             results: app_index.clone(),
             selected: 0,
             app_index,
+            commands,
             tray_events,
             hide_to_tray_on_close,
             status: None,
@@ -80,23 +83,19 @@ impl LauncherApp {
         use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
 
         let matcher = SkimMatcherV2::default();
-        let all: Vec<ResultItem> = self
-            .app_index
-            .iter()
-            .cloned()
-            .chain(builtin_commands().into_iter())
-            .collect();
 
         if let Some(action) = vela_core::system_control::parse_query(query) {
             return vec![vela_core::system_control::result_item(action)];
         }
 
-        let mut results: Vec<(i64, ResultItem)> = all
+        let mut results: Vec<(i64, &ResultItem)> = self
+            .app_index
             .iter()
+            .chain(self.commands.iter())
             .filter_map(|item| {
                 matcher
                     .fuzzy_match(&item.title, query)
-                    .map(|s| (s, item.clone()))
+                    .map(|score| (score, item))
             })
             .collect();
 
@@ -104,7 +103,7 @@ impl LauncherApp {
         let mut results = results
             .into_iter()
             .take(20)
-            .map(|(_, item)| item)
+            .map(|(_, item)| item.clone())
             .collect::<Vec<_>>();
 
         if query
