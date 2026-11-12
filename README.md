@@ -17,6 +17,7 @@
   - ⏻ Shutdown
   - 🔒 Lock Screen
 - **Hotkey Trigger** — open Cast from anywhere with **Super+Space** via Linux evdev input events; three-finger touchpad tap is still planned.
+- **System Tray** — access Cast from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Cast because the window backend cannot reliably hide and restore windows.
 - **Raycast-inspired dark UI** — clean, minimal launcher window with rounded corners and a dark indigo accent palette.
 
 ---
@@ -24,8 +25,9 @@
 ## Requirements
 
 - Linux (X11 or Wayland)
-- Rust 1.75+ (`rustup` recommended)
+- Rust 1.80+ (`rustup` recommended)
 - System libraries for iced rendering (typically `libvulkan` or `libgl`, `libxkbcommon`, `libwayland`/`libx11`)
+- A D-Bus session and a StatusNotifier/AppIndicator-capable desktop tray for the tray indicator
 
 ---
 
@@ -79,7 +81,8 @@ RUST_LOG=info cargo run -p cast
 Cast/
 ├── Cargo.toml          # Workspace manifest
 ├── cast/               # Binary crate — entry point
-│   └── src/main.rs
+│   ├── src/main.rs
+│   └── src/system_tray.rs
 ├── cast-core/          # Library — launcher engine, search, commands
 │   └── src/
 │       ├── lib.rs
@@ -97,7 +100,7 @@ Cast/
 
 | Crate | Role |
 |---|---|
-| `cast` | Binary — wires everything together, starts logging |
+| `cast` | Binary — wires everything together, starts logging and system tray |
 | `cast-core` | Launcher engine: app indexing, file search, command palette |
 | `cast-hotkey` | Global hotkey listener (Super+Space, three-finger tap) |
 | `cast-ui` | iced UI: launcher window, theme |
@@ -126,7 +129,7 @@ Cast/
 - [ ] **Calculator** — inline expression evaluation in the search bar
 - [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [ ] **Frecency ranking** — weight results by frequency + recency of launches
-- [ ] **System tray integration** — optional tray icon and indicator
+- [x] **System tray integration** — tray menu to show Cast or quit; on X11, window close hides to tray when available
 
 ---
 

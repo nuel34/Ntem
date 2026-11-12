@@ -3,7 +3,13 @@
 pub mod launcher_window;
 pub mod theme;
 
+#[derive(Debug, Clone)]
+pub enum TrayAction {
+    Show,
+    Quit,
+}
+
 /// Launch the iced application.
-pub fn run() {
-    launcher_window::run().expect("failed to run Cast UI");
+pub fn run(tray_events: tokio::sync::broadcast::Sender<TrayAction>, tray_available: bool) {
+    launcher_window::run(tray_events, tray_available).expect("failed to run Cast UI");
 }

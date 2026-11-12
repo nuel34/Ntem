@@ -1,15 +1,15 @@
 //! Main launcher window: search bar + result list.
 
 use crate::theme;
+use crate::TrayAction;
 use cast_core::{
-    app_index::index_applications,
-    command_palette::builtin_commands,
-    ResultItem, ResultKind,
+    app_index::index_applications, command_palette::builtin_commands, ResultItem, ResultKind,
 };
 use iced::{
     widget::{column, container, scrollable, text, text_input, Column},
     Color, Element, Length, Task, Theme,
 };
+use tokio::sync::broadcast;
 
 /// Top-level iced state.
 #[derive(Debug, Clone)]
@@ -18,6 +18,8 @@ pub struct LauncherApp {
     results: Vec<ResultItem>,
     selected: usize,
     app_index: Vec<ResultItem>,
+    tray_events: broadcast::Sender<TrayAction>,
+    hide_to_tray_on_close: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -25,23 +27,33 @@ pub enum Message {
     QueryChanged(String),
     ResultSelected(usize),
     Launch(usize),
+    TrayAction(TrayAction),
+    WindowEvent(iced::window::Id, iced::window::Event),
 }
 
-pub fn run() -> iced::Result {
+pub fn run(tray_events: broadcast::Sender<TrayAction>, tray_available: bool) -> iced::Result {
+    let hide_to_tray_on_close = tray_available && std::env::var_os("WAYLAND_DISPLAY").is_none();
     iced::application("Cast", update, view)
+        .subscription(subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(680.0, 480.0),
             resizable: false,
             decorations: false,
             transparent: true,
+            exit_on_close_request: !hide_to_tray_on_close,
             ..Default::default()
         })
         .theme(|_| Theme::Dark)
-        .run_with(|| (LauncherApp::new(), Task::none()))
+        .run_with(move || {
+            (
+                LauncherApp::new(tray_events, hide_to_tray_on_close),
+                Task::none(),
+            )
+        })
 }
 
 impl LauncherApp {
-    fn new() -> Self {
+    fn new(tray_events: broadcast::Sender<TrayAction>, hide_to_tray_on_close: bool) -> Self {
         let app_index = index_applications();
         tracing::info!("Indexed {} applications", app_index.len());
         Self {
@@ -49,6 +61,8 @@ impl LauncherApp {
             results: app_index.clone(),
             selected: 0,
             app_index,
+            tray_events,
+            hide_to_tray_on_close,
         }
     }
 
@@ -68,7 +82,11 @@ impl LauncherApp {
 
         let mut results: Vec<(i64, ResultItem)> = all
             .iter()
-            .filter_map(|item| matcher.fuzzy_match(&item.title, query).map(|s| (s, item.clone())))
+            .filter_map(|item| {
+                matcher
+                    .fuzzy_match(&item.title, query)
+                    .map(|s| (s, item.clone()))
+            })
             .collect();
 
         results.sort_by(|a, b| b.0.cmp(&a.0));
@@ -91,9 +109,67 @@ fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
                 launch_item(item);
             }
         }
+        Message::TrayAction(action) => match action {
+            TrayAction::Show => return set_window_visible(true),
+            TrayAction::Quit => return close_window(),
+        },
+        Message::WindowEvent(id, event) => {
+            if matches!(event, iced::window::Event::CloseRequested) {
+                if state.hide_to_tray_on_close {
+                    return iced::window::change_mode(id, iced::window::Mode::Hidden);
+                }
+            }
+        }
     }
 
     Task::none()
+}
+
+fn subscription(state: &LauncherApp) -> iced::Subscription<Message> {
+    let receiver = state.tray_events.subscribe();
+    let tray_events = iced::futures::stream::unfold(receiver, |mut receiver| async move {
+        loop {
+            match receiver.recv().await {
+                Ok(action) => return Some((Message::TrayAction(action), receiver)),
+                Err(broadcast::error::RecvError::Lagged(count)) => {
+                    tracing::warn!(count, "Skipped queued tray actions");
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    iced::Subscription::batch([
+        iced::Subscription::run_with_id("cast-system-tray-actions", tray_events),
+        iced::window::events().map(|(id, event)| Message::WindowEvent(id, event)),
+    ])
+}
+
+fn set_window_visible(visible: bool) -> Task<Message> {
+    iced::window::get_latest().then(move |id| {
+        if let Some(id) = id {
+            if visible {
+                Task::batch([
+                    iced::window::change_mode::<Message>(id, iced::window::Mode::Windowed),
+                    iced::window::gain_focus::<Message>(id),
+                ])
+            } else {
+                iced::window::change_mode(id, iced::window::Mode::Hidden)
+            }
+        } else {
+            Task::none()
+        }
+    })
+}
+
+fn close_window() -> Task<Message> {
+    iced::window::get_latest().then(|id| {
+        if let Some(id) = id {
+            iced::window::close(id)
+        } else {
+            Task::none()
+        }
+    })
 }
 
 fn view(state: &LauncherApp) -> Element<'_, Message> {
@@ -102,35 +178,43 @@ fn view(state: &LauncherApp) -> Element<'_, Message> {
         .padding(14)
         .size(20);
 
-    let result_rows: Column<Message> = state.results.iter().enumerate().fold(
-        Column::new().spacing(2),
-        |col, (i, item)| {
-            let is_selected = i == state.selected;
-            let title_color = if is_selected { theme::ACCENT } else { theme::TEXT_PRIMARY };
-            let row = column![
-                text(&item.title).color(title_color).size(15),
-                text(item.subtitle.as_deref().unwrap_or("")).color(theme::TEXT_SECONDARY).size(12),
-            ]
-            .padding([6, 12])
-            .spacing(2);
+    let result_rows: Column<Message> =
+        state
+            .results
+            .iter()
+            .enumerate()
+            .fold(Column::new().spacing(2), |col, (i, item)| {
+                let is_selected = i == state.selected;
+                let title_color = if is_selected {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT_PRIMARY
+                };
+                let row = column![
+                    text(&item.title).color(title_color).size(15),
+                    text(item.subtitle.as_deref().unwrap_or(""))
+                        .color(theme::TEXT_SECONDARY)
+                        .size(12),
+                ]
+                .padding([6, 12])
+                .spacing(2);
 
-            col.push(
-                container(row)
-                    .width(Length::Fill)
-                    .style(move |_theme| {
-                        let bg = if is_selected { theme::SURFACE } else { Color::TRANSPARENT };
-                        iced::widget::container::Style {
-                            background: Some(iced::Background::Color(bg)),
-                            border: iced::Border {
-                                radius: 6.0.into(),
-                                ..Default::default()
-                            },
+                col.push(container(row).width(Length::Fill).style(move |_theme| {
+                    let bg = if is_selected {
+                        theme::SURFACE
+                    } else {
+                        Color::TRANSPARENT
+                    };
+                    iced::widget::container::Style {
+                        background: Some(iced::Background::Color(bg)),
+                        border: iced::Border {
+                            radius: 6.0.into(),
                             ..Default::default()
-                        }
-                    }),
-            )
-        },
-    );
+                        },
+                        ..Default::default()
+                    }
+                }))
+            });
 
     let content = column![search_bar, scrollable(result_rows).height(Length::Fill)].spacing(0);
 
@@ -158,7 +242,10 @@ fn launch_item(item: &ResultItem) {
                 .collect::<Vec<_>>()
                 .join(" ");
             tracing::info!("Launching: {}", clean);
-            let _ = std::process::Command::new("sh").arg("-c").arg(&clean).spawn();
+            let _ = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(&clean)
+                .spawn();
         }
         ResultKind::File { path } => {
             let _ = std::process::Command::new("xdg-open").arg(path).spawn();
