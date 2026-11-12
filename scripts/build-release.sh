@@ -8,6 +8,7 @@ release_dir="$project_root/dist"
 mkdir -p "$release_dir"
 
 source "$HOME/.cargo/env" 2>/dev/null || true
+(cd "$project_root/frontend" && npm ci && npm run build)
 cargo build --release --manifest-path "$project_root/Cargo.toml"
 
 portable_dir="$release_dir/vela-${version}-linux-${arch}"

@@ -6,9 +6,12 @@ edition = "2021"
 [dependencies]
 vela-core = { path = "../vela-core" }
 vela-hotkey = { path = "../vela-hotkey" }
-vela-ui = { path = "../vela-ui" }
-iced = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-ksni = { workspace = true }
+tauri = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[build-dependencies]
+tauri-build = { version = "2" }
