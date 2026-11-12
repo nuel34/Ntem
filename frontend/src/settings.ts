@@ -1,0 +1,60 @@
+export type ThemePreference = "system" | "light" | "dark";
+export type HotkeyModifier = "super" | "ctrl" | "alt" | "shift";
+
+export type AppSettings = {
+  version: number;
+  onboardingComplete: boolean;
+  hotkey: {
+    modifiers: HotkeyModifier[];
+    key: string;
+  };
+  theme: ThemePreference;
+};
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  version: 1,
+  onboardingComplete: false,
+  hotkey: {
+    modifiers: ["super"],
+    key: "Space",
+  },
+  theme: "system",
+};
+
+const supportedKeys = new Set([
+  "Space",
+  "Enter",
+  "Escape",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  ...Array.from({ length: 26 }, (_, index) =>
+    `Key${String.fromCharCode(65 + index)}`,
+  ),
+  ...Array.from({ length: 10 }, (_, index) => `Digit${index}`),
+  ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
+]);
+
+export function isSupportedHotkeyKey(key: string) {
+  return supportedKeys.has(key);
+}
+
+export function formatHotkey(hotkey: AppSettings["hotkey"]) {
+  const modifierNames: Record<HotkeyModifier, string> = {
+    super: "Super",
+    ctrl: "Ctrl",
+    alt: "Alt",
+    shift: "Shift",
+  };
+  const modifiers = hotkey.modifiers.map((modifier) => modifierNames[modifier]);
+  const key = hotkey.key.startsWith("Key")
+    ? hotkey.key.slice(3)
+    : hotkey.key.startsWith("Digit")
+      ? hotkey.key.slice(5)
+      : hotkey.key.replace("Arrow", "Arrow ");
+  return [...modifiers, key].join(" + ");
+}

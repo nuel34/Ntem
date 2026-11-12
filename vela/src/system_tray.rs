@@ -1,74 +1,48 @@
-use vela_ui::TrayAction;
-use ksni::{menu::StandardItem, MenuItem, Tray, TrayMethods};
-use tokio::sync::broadcast;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, Runtime,
+};
 
-pub struct VelaTray {
-    events: broadcast::Sender<TrayAction>,
-}
+pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show Vela", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let icon = tauri::image::Image::new_owned(
+        (0..16 * 16).flat_map(|_| [99_u8, 102, 249, 255]).collect(),
+        16,
+        16,
+    );
 
-impl VelaTray {
-    pub async fn start(
-        events: broadcast::Sender<TrayAction>,
-    ) -> Result<ksni::Handle<Self>, ksni::Error> {
-        Self { events }.spawn().await
-    }
-
-    fn send_action(&self, action: TrayAction) {
-        if let Err(err) = self.events.send(action) {
-            tracing::debug!(error = %err, "No active subscribers for tray action");
-        }
-    }
-}
-
-impl Tray for VelaTray {
-    fn id(&self) -> String {
-        "vela".to_string()
-    }
-
-    fn title(&self) -> String {
-        "Vela".to_string()
-    }
-
-    fn icon_name(&self) -> String {
-        "system-search".to_string()
-    }
-
-    fn activate(&mut self, _x: i32, _y: i32) {
-        self.send_action(TrayAction::Show);
-    }
-
-    fn menu(&self) -> Vec<MenuItem<Self>> {
-        vec![
-            StandardItem {
-                label: "Show Vela".to_string(),
-                icon_name: "system-search".to_string(),
-                activate: Box::new(|tray: &mut Self| tray.send_action(TrayAction::Show)),
-                ..Default::default()
+    TrayIconBuilder::new()
+        .icon(icon)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                show_window(tray.app_handle());
             }
-            .into(),
-            MenuItem::Separator,
-            StandardItem {
-                label: "Quit".to_string(),
-                icon_name: "application-exit".to_string(),
-                activate: Box::new(|tray: &mut Self| tray.send_action(TrayAction::Quit)),
-                ..Default::default()
-            }
-            .into(),
-        ]
-    }
+        })
+        .build(app)?;
+
+    Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn activation_requests_showing_vela() {
-        let (events, mut receiver) = broadcast::channel(1);
-        let mut tray = VelaTray { events };
-
-        tray.activate(0, 0);
-
-        assert!(matches!(receiver.recv().await, Ok(TrayAction::Show)));
+fn show_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }

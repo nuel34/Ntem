@@ -1,6 +1,6 @@
 # Vela
 
-> A Raycast-inspired application launcher for Linux, written in Rust with the [iced](https://github.com/iced-rs/iced) GUI framework.
+> A Raycast-inspired application launcher for Linux with a TypeScript/React interface and a Rust system-integration host.
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
@@ -10,16 +10,17 @@
 ## Features
 
 - **App Launcher** — indexes all installed applications from XDG data directories (`.desktop` files), letting you launch any app instantly with fuzzy search.
-- **Fuzzy File Search** — recursively searches your filesystem with skim-style fuzzy matching, surfacing files by name.
 - **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
 - **Built-in Command Palette** — quick access to system commands:
   - 💤 Sleep (suspend)
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Vela from anywhere with **Super+Space** via Linux evdev input events; three-finger touchpad tap is still planned.
+- **Hotkey Trigger** — open Vela from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events; three-finger touchpad tap is still planned.
 - **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
-- **Search-first dark UI** — a compact search bar expands to show matching results as you type, with no logo or Quick AI action.
+- **Search-first UI** — a compact search bar expands to show matching results as you type, with no logo or Quick AI action; supports system, light, and dark themes.
+- **First-run onboarding** — choose the global launcher shortcut and theme before opening the search bar; these preferences can be changed later in Settings.
+- **Settings** — the TypeScript interface edits preferences, while the Rust host validates and persists them in the user's application config directory.
 
 ---
 
@@ -27,12 +28,25 @@
 
 - Linux (X11 or Wayland)
 - Rust 1.80+ (`rustup` recommended)
-- System libraries for iced rendering (typically `libvulkan` or `libgl`, `libxkbcommon`, `libwayland`/`libx11`)
+- Node.js and npm
+- WebKitGTK 4.1 and GTK 3 development libraries for the Tauri Linux webview
 - A D-Bus session and a StatusNotifier/AppIndicator-capable desktop tray for the tray indicator
+- Permission to read Linux `/dev/input` devices for global shortcuts; the required access varies by system
 
 ---
 
 ## Build
+
+Build the TypeScript frontend first:
+
+```bash
+cd frontend
+npm ci
+npm run build
+cd ..
+```
+
+Then build the Rust host:
 
 ```bash
 cargo build --release
@@ -58,14 +72,19 @@ This creates:
 
 ## Run
 
+After building the frontend as described above, launch the desktop app with:
+
 ```bash
 cargo run -p vela
 ```
 
-Or after building:
+For live frontend development, install dependencies and run the Tauri CLI from the Rust app directory:
 
 ```bash
-./target/release/vela
+cd frontend
+npm ci
+cd ../vela
+../frontend/node_modules/.bin/tauri dev
 ```
 
 Set `RUST_LOG=info` for log output:
@@ -81,30 +100,32 @@ RUST_LOG=info cargo run -p vela
 ```
 Vela/
 ├── Cargo.toml          # Workspace manifest
+├── frontend/           # TypeScript + React UI
+│   ├── src/App.tsx
+│   └── src/styles.css
 ├── vela/               # Binary crate — entry point
-│   ├── src/main.rs
-│   └── src/system_tray.rs
-├── vela-core/          # Library — launcher engine, search, commands
+│   ├── src/main.rs      # Tauri host and UI commands
+│   └── tauri.conf.json
+├── vela-core/          # Rust library — launcher engine, search, commands
 │   └── src/
 │       ├── lib.rs
 │       ├── app_index.rs        # XDG .desktop file indexer
+│       ├── calculator.rs      # Inline arithmetic evaluation
+│       ├── command_palette.rs  # Built-in system commands
 │       ├── file_search.rs      # Fuzzy file search
-│       └── command_palette.rs  # Built-in system commands
-├── vela-hotkey/        # Library — global hotkey & touchpad listener (stub)
+│       └── system_control.rs  # Brightness and volume controls
+├── vela-hotkey/        # Library — global keyboard hotkey listener
 │   └── src/lib.rs
-└── vela-ui/            # Library — iced UI components
-    └── src/
-        ├── lib.rs
-        ├── launcher_window.rs  # Main app window & search logic
-        └── theme.rs            # Colour palette constants
+└── scripts/
+    └── build-release.sh
 ```
 
 | Crate | Role |
 |---|---|
-| `vela` | Binary — wires everything together, starts logging and system tray |
-| `vela-core` | Launcher engine: app indexing, file search, command palette |
-| `vela-hotkey` | Global hotkey listener (Super+Space, three-finger tap) |
-| `vela-ui` | iced UI: launcher window, theme |
+| `vela` | Rust/Tauri host — system integration, tray, settings persistence, and commands exposed to the UI |
+| `vela-core` | Launcher engine: app indexing, calculator, file search, command palette, system controls |
+| `vela-hotkey` | Global keyboard hotkey listener (Super+Space) |
+| `frontend` | TypeScript/React UI rendered in the Tauri webview |
 
 ---
 
@@ -116,7 +137,7 @@ Vela/
 | `↑` / `↓` | Navigate results |
 | `Enter` | Launch selected result |
 | `Escape` | Close launcher |
-| **Super+Space** | Open launcher (global, active on Linux input devices) |
+| **Super+Space** | Default launcher shortcut; configurable in Settings |
 
 ---
 
@@ -132,6 +153,7 @@ Vela/
 - [ ] **Frecency ranking** — weight results by frequency + recency of launches
 - [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
+- [ ] **XDG portal global shortcuts** — integrate with desktop shortcut portals where supported, reducing direct `/dev/input` access requirements
 
 ---
 
