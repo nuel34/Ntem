@@ -126,7 +126,7 @@ Vela/
 - [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
 - [ ] **Clipboard History** — searchable clipboard ring, persisted across sessions
 - [ ] **Snippet Manager** — text snippets with keyword triggers
-- [ ] **Calculator** — inline expression evaluation in the search bar
+- [x] **Calculator** — inline arithmetic evaluation in the search results
 - [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [ ] **Frecency ranking** — weight results by frequency + recency of launches
 - [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available

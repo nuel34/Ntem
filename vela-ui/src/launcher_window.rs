@@ -2,14 +2,15 @@
 
 use crate::theme;
 use crate::TrayAction;
-use vela_core::{
-    app_index::index_applications, command_palette::builtin_commands, ResultItem, ResultKind,
-};
 use iced::{
     widget::{column, container, scrollable, text, text_input, Column},
     Color, Element, Length, Task, Theme,
 };
 use tokio::sync::broadcast;
+use vela_core::{
+    app_index::index_applications, calculator, command_palette::builtin_commands, ResultItem,
+    ResultKind,
+};
 
 /// Top-level iced state.
 #[derive(Debug, Clone)]
@@ -90,7 +91,33 @@ impl LauncherApp {
             .collect();
 
         results.sort_by(|a, b| b.0.cmp(&a.0));
-        results.into_iter().take(20).map(|(_, item)| item).collect()
+        let mut results = results
+            .into_iter()
+            .take(20)
+            .map(|(_, item)| item)
+            .collect::<Vec<_>>();
+
+        if query
+            .chars()
+            .any(|character| matches!(character, '+' | '-' | '*' | '/' | '%' | '('))
+        {
+            if let Ok(value) = calculator::evaluate(query) {
+                results.insert(
+                    0,
+                    ResultItem {
+                        title: format!("= {}", calculator::format_result(value)),
+                        subtitle: Some(query.trim().to_string()),
+                        kind: ResultKind::Calculation {
+                            expression: query.trim().to_string(),
+                            value,
+                        },
+                    },
+                );
+                results.truncate(20);
+            }
+        }
+
+        results
     }
 }
 
@@ -253,5 +280,6 @@ fn launch_item(item: &ResultItem) {
         ResultKind::Command { id } => {
             vela_core::command_palette::run_command(id);
         }
+        ResultKind::Calculation { .. } => {}
     }
 }

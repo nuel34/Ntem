@@ -1,6 +1,7 @@
 //! vela-core: launcher engine, app indexing, file search, and command palette logic.
 
 pub mod app_index;
+pub mod calculator;
 pub mod command_palette;
 pub mod file_search;
 
@@ -20,4 +21,5 @@ pub enum ResultKind {
     Application { exec: String, icon: Option<String> },
     File { path: std::path::PathBuf },
     Command { id: String },
+    Calculation { expression: String, value: f64 },
 }
