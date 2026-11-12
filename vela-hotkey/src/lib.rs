@@ -1,8 +1,6 @@
-//! Global hotkey and touchpad gesture listener.
+//! Global hotkey listener.
 //!
-//! Strategy:
-//! - Configured global shortcut: detected via Linux evdev keyboard events at /dev/input.
-//! - Three-finger tap: reserved for a later libinput implementation.
+//! Configured global shortcuts are detected via Linux evdev keyboard events at /dev/input.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -17,8 +15,6 @@ const EV_KEY: u16 = 0x01;
 pub enum HotkeyEvent {
     /// The configured launcher shortcut was pressed.
     Launch,
-    /// Three-finger touchpad tap detected.
-    ThreeFingerTap,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
