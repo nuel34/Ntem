@@ -1,11 +1,11 @@
 [package]
-name = "cast-ui"
+name = "vela-ui"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-cast-core = { path = "../cast-core" }
-cast-hotkey = { path = "../cast-hotkey" }
+vela-core = { path = "../vela-core" }
+vela-hotkey = { path = "../vela-hotkey" }
 fuzzy-matcher = { workspace = true }
 iced = { workspace = true }
 tokio = { workspace = true }

@@ -154,13 +154,13 @@ pub fn spawn_listener(
 }
 
 fn settings_path() -> io::Result<PathBuf> {
-    let directories = xdg::BaseDirectories::with_prefix("cast")
+    let directories = xdg::BaseDirectories::with_prefix("vela")
         .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
     Ok(directories.get_config_home().join("settings.json"))
 }
 
 fn settings_path_for_write() -> io::Result<PathBuf> {
-    let directories = xdg::BaseDirectories::with_prefix("cast")
+    let directories = xdg::BaseDirectories::with_prefix("vela")
         .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
     directories.place_config_file("settings.json")
 }

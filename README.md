@@ -1,4 +1,4 @@
-# Cast
+# Vela
 
 > A Raycast-inspired application launcher for Linux, written in Rust with the [iced](https://github.com/iced-rs/iced) GUI framework.
 
@@ -17,6 +17,7 @@
   - ⏻ Shutdown
   - 🔒 Lock Screen
 - **Configurable Hotkey Trigger** — choose a global keyboard shortcut in Settings; three-finger touchpad taps are an optional, disabled-by-default trigger.
+- **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
 - **Raycast-inspired dark UI** — clean, minimal launcher window with rounded corners and a dark indigo accent palette.
 
 ---
@@ -24,8 +25,9 @@
 ## Requirements
 
 - Linux (X11 or Wayland)
-- Rust 1.75+ (`rustup` recommended)
+- Rust 1.80+ (`rustup` recommended)
 - System libraries for iced rendering (typically `libvulkan` or `libgl`, `libxkbcommon`, `libwayland`/`libx11`)
+- A D-Bus session and a StatusNotifier/AppIndicator-capable desktop tray for the tray indicator
 
 ---
 
@@ -35,7 +37,7 @@
 cargo build --release
 ```
 
-The compiled binary will be at `target/release/cast`.
+The compiled binary will be at `target/release/vela`.
 
 ## Release Packaging
 
@@ -47,28 +49,28 @@ The project is designed to run on Ubuntu, Debian, Arch, and other Linux distribu
 
 This creates:
 
-- `dist/cast-<version>-linux-<arch>.tar.gz` — portable Linux build
-- `dist/cast_<version>_<arch>.deb` — Debian/Ubuntu package
-- `dist/cast-<version>-<arch>-arch.pkg.tar.zst` — Arch package
+- `dist/vela-<version>-linux-<arch>.tar.gz` — portable Linux build
+- `dist/vela_<version>_<arch>.deb` — Debian/Ubuntu package
+- `dist/vela-<version>-<arch>-arch.pkg.tar.zst` — Arch package
 
 ---
 
 ## Run
 
 ```bash
-cargo run -p cast
+cargo run -p vela
 ```
 
 Or after building:
 
 ```bash
-./target/release/cast
+./target/release/vela
 ```
 
 Set `RUST_LOG=info` for log output:
 
 ```bash
-RUST_LOG=info cargo run -p cast
+RUST_LOG=info cargo run -p vela
 ```
 
 ---
@@ -76,19 +78,20 @@ RUST_LOG=info cargo run -p cast
 ## Crate Layout
 
 ```
-Cast/
+Vela/
 ├── Cargo.toml          # Workspace manifest
-├── cast/               # Binary crate — entry point
-│   └── src/main.rs
-├── cast-core/          # Library — launcher engine, search, commands
+├── vela/               # Binary crate — entry point
+│   ├── src/main.rs
+│   └── src/system_tray.rs
+├── vela-core/          # Library — launcher engine, search, commands
 │   └── src/
 │       ├── lib.rs
 │       ├── app_index.rs        # XDG .desktop file indexer
 │       ├── file_search.rs      # Fuzzy file search
 │       └── command_palette.rs  # Built-in system commands
-├── cast-hotkey/        # Library — configurable global shortcut & optional touchpad listener
+├── vela-hotkey/        # Library — configurable global shortcut & optional touchpad listener
 │   └── src/lib.rs
-└── cast-ui/            # Library — iced UI components
+└── vela-ui/            # Library — iced UI components
     └── src/
         ├── lib.rs
         ├── launcher_window.rs  # Main app window & search logic
@@ -97,10 +100,10 @@ Cast/
 
 | Crate | Role |
 |---|---|
-| `cast` | Binary — wires everything together, starts logging |
-| `cast-core` | Launcher engine: app indexing, file search, command palette |
-| `cast-hotkey` | Global shortcut listener and optional three-finger touchpad tap |
-| `cast-ui` | iced UI: launcher window, theme |
+| `vela` | Binary — wires everything together, starts logging and system tray |
+| `vela-core` | Launcher engine: app indexing, file search, command palette |
+| `vela-hotkey` | Configurable global shortcut and optional touchpad gesture listener |
+| `vela-ui` | iced UI: launcher window, theme |
 
 ---
 
@@ -114,7 +117,7 @@ Cast/
 | `Escape` | Close launcher |
 | **Super+Space** | Default global shortcut (customizable in Settings) |
 
-Open **Settings** in Cast to change the global shortcut. Shortcuts use a modifier and a key, such as `Ctrl+Alt+K`; supported modifiers are Ctrl, Alt, Shift, and Super. Three-finger touchpad tap detection can be enabled or disabled there and is off by default. Settings are saved in `$XDG_CONFIG_HOME/cast/settings.json` (normally `~/.config/cast/settings.json`).
+Open **Settings** in Vela to change the global shortcut. Shortcuts use a modifier and a key, such as `Ctrl+Alt+K`; supported modifiers are Ctrl, Alt, Shift, and Super. Three-finger touchpad tap detection can be enabled or disabled there and is off by default. Settings are saved in `$XDG_CONFIG_HOME/vela/settings.json` (normally `~/.config/vela/settings.json`).
 
 Global input monitoring reads Linux evdev devices under `/dev/input`; users may need to be granted access to those devices by their distribution's input-device permissions.
 
@@ -130,7 +133,7 @@ Global input monitoring reads Linux evdev devices under `/dev/input`; users may 
 - [ ] **Calculator** — inline expression evaluation in the search bar
 - [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [ ] **Frecency ranking** — weight results by frequency + recency of launches
-- [ ] **System tray integration** — optional tray icon and indicator
+- [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
 
 ---
 

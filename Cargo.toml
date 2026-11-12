@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["cast", "cast-core", "cast-hotkey", "cast-ui"]
+members = ["vela", "vela-core", "vela-hotkey", "vela-ui"]
 
 [workspace.dependencies]
 iced = { version = "0.13", features = ["tokio", "advanced", "image"] }
@@ -13,3 +13,4 @@ freedesktop_entry_parser = "2.0.1"
 xdg = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ksni = "0.3.7"

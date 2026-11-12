@@ -1,10 +1,11 @@
 //! Main launcher window: search bar + result list.
 
 use crate::theme;
-use cast_core::{
+use crate::TrayAction;
+use vela_core::{
     app_index::index_applications, command_palette::builtin_commands, ResultItem, ResultKind,
 };
-use cast_hotkey::{HotkeyEvent, HotkeySettings};
+use vela_hotkey::{HotkeyEvent, HotkeySettings};
 use iced::{
     widget::{button, checkbox, column, container, row, scrollable, text, text_input, Column},
     Alignment, Color, Element, Length, Task, Theme,
@@ -12,6 +13,7 @@ use iced::{
 use tokio::sync::{broadcast, watch};
 
 /// Top-level iced state.
+#[derive(Debug, Clone)]
 pub struct LauncherApp {
     query: String,
     results: Vec<ResultItem>,
@@ -22,6 +24,8 @@ pub struct LauncherApp {
     settings_status: Option<String>,
     settings_tx: watch::Sender<HotkeySettings>,
     hotkey_events: broadcast::Sender<HotkeyEvent>,
+    tray_events: broadcast::Sender<TrayAction>,
+    hide_to_tray_on_close: bool,
     page: Page,
     window_visible: bool,
 }
@@ -38,6 +42,8 @@ pub enum Message {
     TouchpadGestureChanged(bool),
     ResetSettings,
     HotkeyTriggered(HotkeyEvent),
+    TrayAction(TrayAction),
+    WindowEvent(iced::window::Id, iced::window::Event),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,20 +56,30 @@ pub fn run(
     settings: HotkeySettings,
     settings_tx: watch::Sender<HotkeySettings>,
     hotkey_events: broadcast::Sender<HotkeyEvent>,
+    tray_events: broadcast::Sender<TrayAction>,
+    tray_available: bool,
 ) -> iced::Result {
-    iced::application("Cast", update, view)
-        .subscription(hotkey_subscription)
+    let hide_to_tray_on_close = tray_available && std::env::var_os("WAYLAND_DISPLAY").is_none();
+    iced::application("Vela", update, view)
+        .subscription(subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(680.0, 480.0),
             resizable: false,
             decorations: false,
             transparent: true,
+            exit_on_close_request: !hide_to_tray_on_close,
             ..Default::default()
         })
         .theme(|_| Theme::Dark)
         .run_with(move || {
             (
-                LauncherApp::new(settings, settings_tx, hotkey_events),
+                LauncherApp::new(
+                    settings,
+                    settings_tx,
+                    hotkey_events,
+                    tray_events,
+                    hide_to_tray_on_close,
+                ),
                 Task::none(),
             )
         })
@@ -74,6 +90,8 @@ impl LauncherApp {
         settings: HotkeySettings,
         settings_tx: watch::Sender<HotkeySettings>,
         hotkey_events: broadcast::Sender<HotkeyEvent>,
+        tray_events: broadcast::Sender<TrayAction>,
+        hide_to_tray_on_close: bool,
     ) -> Self {
         let app_index = index_applications();
         tracing::info!("Indexed {} applications", app_index.len());
@@ -87,6 +105,8 @@ impl LauncherApp {
             settings_status: None,
             settings_tx,
             hotkey_events,
+            tray_events,
+            hide_to_tray_on_close,
             page: Page::Launcher,
             window_visible: true,
         }
@@ -149,7 +169,7 @@ fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
         }
         Message::SaveShortcut => {
             let shortcut = state.shortcut_draft.trim().to_string();
-            match cast_hotkey::parse_shortcut(&shortcut) {
+            match vela_hotkey::parse_shortcut(&shortcut) {
                 Ok(_) => {
                     let mut settings = state.settings.clone();
                     settings.shortcut = shortcut;
@@ -203,14 +223,36 @@ fn update(state: &mut LauncherApp, message: Message) -> Task<Message> {
                 }
             });
         }
+        Message::TrayAction(action) => match action {
+            TrayAction::Show => {
+                state.window_visible = true;
+                return set_window_visible(true);
+            }
+            TrayAction::Quit => return close_window(),
+        },
+        Message::WindowEvent(id, event) => {
+            if matches!(event, iced::window::Event::CloseRequested) {
+                if state.hide_to_tray_on_close {
+                    state.window_visible = false;
+                    return iced::window::change_mode(id, iced::window::Mode::Hidden);
+                }
+            }
+        }
     }
 
     Task::none()
 }
 
-fn hotkey_subscription(state: &LauncherApp) -> iced::Subscription<Message> {
-    let receiver = state.hotkey_events.subscribe();
-    let events = iced::futures::stream::unfold(receiver, |mut receiver| async move {
+fn save_settings(state: &mut LauncherApp, settings: HotkeySettings) -> Result<(), String> {
+    vela_hotkey::save_settings(&settings).map_err(|err| err.to_string())?;
+    state.settings_tx.send_replace(settings.clone());
+    state.settings = settings;
+    Ok(())
+}
+
+fn subscription(state: &LauncherApp) -> iced::Subscription<Message> {
+    let hotkey_receiver = state.hotkey_events.subscribe();
+    let hotkey_events = iced::futures::stream::unfold(hotkey_receiver, |mut receiver| async move {
         loop {
             match receiver.recv().await {
                 Ok(event) => return Some((Message::HotkeyTriggered(event), receiver)),
@@ -222,20 +264,57 @@ fn hotkey_subscription(state: &LauncherApp) -> iced::Subscription<Message> {
         }
     });
 
-    iced::Subscription::run_with_id("cast-global-hotkey-events", events)
+    let tray_receiver = state.tray_events.subscribe();
+    let tray_events = iced::futures::stream::unfold(tray_receiver, |mut receiver| async move {
+        loop {
+            match receiver.recv().await {
+                Ok(action) => return Some((Message::TrayAction(action), receiver)),
+                Err(broadcast::error::RecvError::Lagged(count)) => {
+                    tracing::warn!(count, "Skipped queued tray actions");
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    iced::Subscription::batch([
+        iced::Subscription::run_with_id("vela-global-hotkey-events", hotkey_events),
+        iced::Subscription::run_with_id("vela-system-tray-actions", tray_events),
+        iced::window::events().map(|(id, event)| Message::WindowEvent(id, event)),
+    ])
 }
 
-fn save_settings(state: &mut LauncherApp, settings: HotkeySettings) -> Result<(), String> {
-    cast_hotkey::save_settings(&settings).map_err(|err| err.to_string())?;
-    state.settings_tx.send_replace(settings.clone());
-    state.settings = settings;
-    Ok(())
+fn set_window_visible(visible: bool) -> Task<Message> {
+    iced::window::get_latest().then(move |id| {
+        if let Some(id) = id {
+            if visible {
+                Task::batch([
+                    iced::window::change_mode::<Message>(id, iced::window::Mode::Windowed),
+                    iced::window::gain_focus::<Message>(id),
+                ])
+            } else {
+                iced::window::change_mode(id, iced::window::Mode::Hidden)
+            }
+        } else {
+            Task::none()
+        }
+    })
+}
+
+fn close_window() -> Task<Message> {
+    iced::window::get_latest().then(|id| {
+        if let Some(id) = id {
+            iced::window::close(id)
+        } else {
+            Task::none()
+        }
+    })
 }
 
 fn view(state: &LauncherApp) -> Element<'_, Message> {
-    let content = match state.page {
-        Page::Launcher => launcher_page(state),
-        Page::Settings => settings_page(state),
+    let content: Element<'_, Message> = match state.page {
+        Page::Launcher => launcher_page(state).into(),
+        Page::Settings => settings_page(state).into(),
     };
 
     container(content)
@@ -255,7 +334,7 @@ fn view(state: &LauncherApp) -> Element<'_, Message> {
 
 fn launcher_page(state: &LauncherApp) -> Column<'_, Message> {
     let header = row![
-        text("Cast").size(18),
+        text("Vela").size(18),
         button("Settings").on_press(Message::OpenSettings)
     ]
     .align_y(Alignment::Center)
@@ -363,7 +442,7 @@ fn launch_item(item: &ResultItem) {
             let _ = std::process::Command::new("xdg-open").arg(path).spawn();
         }
         ResultKind::Command { id } => {
-            cast_core::command_palette::run_command(id);
+            vela_core::command_palette::run_command(id);
         }
     }
 }
