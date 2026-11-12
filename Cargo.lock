@@ -461,54 +461,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vela"
-version = "0.1.0"
-dependencies = [
- "vela-core",
- "vela-hotkey",
- "vela-ui",
- "iced",
- "ksni",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "vela-core"
-version = "0.1.0"
-dependencies = [
- "freedesktop_entry_parser",
- "fuzzy-matcher",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "walkdir",
- "xdg",
-]
-
-[[package]]
-name = "vela-hotkey"
-version = "0.1.0"
-dependencies = [
- "libc",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "vela-ui"
-version = "0.1.0"
-dependencies = [
- "vela-core",
- "fuzzy-matcher",
- "iced",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "cc"
 version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3799,6 +3751,54 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "vela"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "ksni",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "vela-core",
+ "vela-hotkey",
+ "vela-ui",
+]
+
+[[package]]
+name = "vela-core"
+version = "0.1.0"
+dependencies = [
+ "freedesktop_entry_parser",
+ "fuzzy-matcher",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "walkdir",
+ "xdg",
+]
+
+[[package]]
+name = "vela-hotkey"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "vela-ui"
+version = "0.1.0"
+dependencies = [
+ "fuzzy-matcher",
+ "iced",
+ "tokio",
+ "tracing",
+ "vela-core",
+]
 
 [[package]]
 name = "version_check"
