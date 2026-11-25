@@ -11,22 +11,43 @@ use settings::{AppSettings, SettingsStore};
 use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
-    process::Command as ProcessCommand,
+    process::{Command as ProcessCommand, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, RwLock,
     },
 };
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
 use vela_core::{
-    app_index::index_applications, calculator, command_palette, command_palette::builtin_commands,
+    app_index::index_applications,
+    calculator, command_palette,
+    command_palette::builtin_commands,
+    snippets::{Snippet, SnippetStore},
     ResultItem, ResultKind, SystemControlAction,
 };
 
 struct LauncherIndex {
     applications: Vec<ResultItem>,
     commands: Vec<ResultItem>,
+}
+
+struct HotkeyStatusHandle(Arc<RwLock<vela_hotkey::HotkeyListenerStatus>>);
+
+#[tauri::command]
+fn get_hotkey_status(status: State<'_, HotkeyStatusHandle>) -> Result<String, String> {
+    let guard = status
+        .0
+        .read()
+        .map_err(|_| "Hotkey status lock was poisoned".to_string())?;
+    let label = match *guard {
+        vela_hotkey::HotkeyListenerStatus::Initializing => "initializing",
+        vela_hotkey::HotkeyListenerStatus::PortalActive => "portal_active",
+        vela_hotkey::HotkeyListenerStatus::Active => "active",
+        vela_hotkey::HotkeyListenerStatus::PermissionDenied => "permission_denied",
+        vela_hotkey::HotkeyListenerStatus::NoDevices => "no_devices",
+    };
+    Ok(label.to_string())
 }
 
 #[tauri::command]
@@ -58,11 +79,45 @@ fn clear_clipboard_history(history: State<'_, ClipboardHistoryStore>) -> Result<
 }
 
 #[tauri::command]
+fn list_snippets(snippets: State<'_, SnippetStore>) -> Result<Vec<Snippet>, String> {
+    snippets.list()
+}
+
+#[tauri::command]
+fn save_snippet(
+    id: Option<u64>,
+    title: String,
+    keyword: String,
+    content: String,
+    snippets: State<'_, SnippetStore>,
+) -> Result<Snippet, String> {
+    snippets.upsert(id, title, keyword, content)
+}
+
+#[tauri::command]
+fn delete_snippet(id: u64, snippets: State<'_, SnippetStore>) -> Result<(), String> {
+    snippets.delete(id)
+}
+
+fn snippet_to_result(snippet: Snippet) -> ResultItem {
+    ResultItem {
+        title: format!("{} ({})", snippet.title, snippet.keyword),
+        subtitle: Some(format!("{} — press Enter to copy snippet", preview_text(&snippet.content))),
+        kind: ResultKind::Snippet {
+            id: snippet.id,
+            keyword: snippet.keyword,
+            content: snippet.content,
+        },
+    }
+}
+
+#[tauri::command]
 fn search_results(
     query: String,
     index: State<'_, LauncherIndex>,
     history: State<'_, ClipboardHistoryStore>,
     settings: State<'_, SettingsStore>,
+    snippets: State<'_, SnippetStore>,
 ) -> Result<Vec<ResultItem>, String> {
     if query.trim().is_empty() {
         return Ok(Vec::new());
@@ -84,6 +139,25 @@ fn search_results(
             &history,
             &settings.get()?.clipboard_history,
         );
+    }
+
+    if lowercase_query == "snippet"
+        || lowercase_query == "snippets"
+        || lowercase_query.starts_with("snippet ")
+        || lowercase_query.starts_with("snippets ")
+    {
+        let prefix_len = if lowercase_query.starts_with("snippets") {
+            "snippets".len()
+        } else {
+            "snippet".len()
+        };
+        let snippet_filter = trimmed_query.get(prefix_len..).unwrap_or_default().trim();
+        return Ok(snippets
+            .search(snippet_filter)?
+            .into_iter()
+            .take(20)
+            .map(snippet_to_result)
+            .collect());
     }
 
     if let Some(action) = vela_core::system_control::parse_query(&query) {
@@ -108,6 +182,24 @@ fn search_results(
         .take(20)
         .map(|(_, item)| item.clone())
         .collect::<Vec<_>>();
+
+    if let Ok(matching_snippets) = snippets.search(trimmed_query) {
+        let trigger_matches = matching_snippets
+            .into_iter()
+            .filter(|snippet| {
+                snippet
+                    .keyword
+                    .to_ascii_lowercase()
+                    .starts_with(&lowercase_query)
+            })
+            .take(5)
+            .map(snippet_to_result)
+            .collect::<Vec<_>>();
+        for (idx, item) in trigger_matches.into_iter().enumerate() {
+            results.insert(idx, item);
+        }
+        results.truncate(20);
+    }
 
     if query
         .chars()
@@ -229,6 +321,63 @@ fn preview_text(text: &str) -> String {
     }
 }
 
+fn parse_desktop_exec(exec: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = exec.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+        } else if in_double {
+            if ch == '"' {
+                in_double = false;
+            } else if ch == '\\' {
+                if let Some(escaped) = chars.next() {
+                    current.push(escaped);
+                }
+            } else {
+                current.push(ch);
+            }
+        } else {
+            match ch {
+                '\'' => in_single = true,
+                '"' => in_double = true,
+                '\\' => {
+                    if let Some(escaped) = chars.next() {
+                        current.push(escaped);
+                    }
+                }
+                c if c.is_whitespace() => {
+                    if !current.is_empty() {
+                        args.push(std::mem::take(&mut current));
+                    }
+                }
+                _ => current.push(ch),
+            }
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+
+    args.into_iter()
+        .filter(|arg| {
+            !matches!(
+                arg.as_str(),
+                "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%i" | "%c" | "%k"
+            )
+        })
+        .map(|arg| arg.replace("%%", "%"))
+        .collect()
+}
+
 #[tauri::command]
 async fn launch_result(
     item: ResultItem,
@@ -236,14 +385,15 @@ async fn launch_result(
 ) -> Result<(), String> {
     match item.kind {
         ResultKind::Application { exec, .. } => {
-            let clean = exec
-                .split_whitespace()
-                .filter(|argument| !argument.starts_with('%'))
-                .collect::<Vec<_>>()
-                .join(" ");
-            ProcessCommand::new("sh")
-                .arg("-c")
-                .arg(&clean)
+            let args = parse_desktop_exec(&exec);
+            let Some((program, rest)) = args.split_first() else {
+                return Err("Could not launch application: empty Exec command".to_string());
+            };
+            ProcessCommand::new(program)
+                .args(rest)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
                 .map(|_| ())
                 .map_err(|error| format!("Could not launch application: {error}"))
@@ -286,6 +436,17 @@ async fn launch_result(
                     }
                 }
                 .map_err(|error| format!("Could not copy clipboard item: {error}"))
+            })
+            .await
+            .map_err(|error| format!("Clipboard task failed: {error}"))?
+        }
+        ResultKind::Snippet { content, .. } => {
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut clipboard = Clipboard::new()
+                    .map_err(|error| format!("Could not access system clipboard: {error}"))?;
+                clipboard
+                    .set_text(content)
+                    .map_err(|error| format!("Could not copy snippet: {error}"))
             })
             .await
             .map_err(|error| format!("Clipboard task failed: {error}"))?
@@ -480,6 +641,11 @@ fn main() {
             app.manage(history);
             start_clipboard_watcher(app.handle().clone()).map_err(std::io::Error::other)?;
 
+            let snippets_path = app.path().app_data_dir()?.join("snippets.json");
+            let snippet_store =
+                SnippetStore::load(snippets_path).map_err(std::io::Error::other)?;
+            app.manage(snippet_store);
+
             match system_tray::setup(app) {
                 Ok(()) => setup_tray_available.store(true, Ordering::Relaxed),
                 Err(error) => {
@@ -491,13 +657,23 @@ fn main() {
             }
 
             let app_handle = app.handle().clone();
-            let mut hotkey_events = vela_hotkey::spawn_listener(hotkey_binding);
+            let (mut hotkey_events, hotkey_status) =
+                vela_hotkey::spawn_listener_with_status(hotkey_binding);
+            app.manage(HotkeyStatusHandle(hotkey_status));
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = hotkey_events.recv().await {
                     if matches!(event, vela_hotkey::HotkeyEvent::Launch) {
                         if let Some(window) = app_handle.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
+                            let visible = window.is_visible().unwrap_or(false);
+                            let focused = window.is_focused().unwrap_or(false);
+                            if visible && focused {
+                                let _ = window.hide();
+                            } else {
+                                let _ = window.unminimize();
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                                let _ = app_handle.emit("vela://focus-search", ());
+                            }
                         }
                     }
                 }
@@ -518,8 +694,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            get_hotkey_status,
             clipboard_history_count,
             clear_clipboard_history,
+            list_snippets,
+            save_snippet,
+            delete_snippet,
             search_results,
             launch_result
         ])

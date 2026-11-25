@@ -2,13 +2,18 @@
 //!
 //! Configured global shortcuts are detected via Linux evdev keyboard events at /dev/input.
 
+mod portal;
+
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 const EV_KEY: u16 = 0x01;
+const RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Events emitted by the hotkey listener.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,43 +22,204 @@ pub enum HotkeyEvent {
     Launch,
 }
 
+/// Runtime status of the Linux hotkey listener.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyListenerStatus {
+    Initializing,
+    PortalActive,
+    Active,
+    PermissionDenied,
+    NoDevices,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeyBinding {
     pub modifier_codes: Vec<Vec<u16>>,
     pub key_code: u16,
 }
 
+#[derive(Default)]
+struct SharedKeyState {
+    by_device: HashMap<PathBuf, HashSet<u16>>,
+}
+
+impl SharedKeyState {
+    fn handle_event(
+        &mut self,
+        device: &Path,
+        binding: &HotkeyBinding,
+        code: u16,
+        value: i32,
+    ) -> Option<HotkeyEvent> {
+        match value {
+            1 => {
+                self.by_device
+                    .entry(device.to_path_buf())
+                    .or_default()
+                    .insert(code);
+                self.is_binding_satisfied(binding, code)
+                    .then_some(HotkeyEvent::Launch)
+            }
+            0 => {
+                if let Some(keys) = self.by_device.get_mut(device) {
+                    keys.remove(&code);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn is_binding_satisfied(&self, binding: &HotkeyBinding, triggered_code: u16) -> bool {
+        triggered_code == binding.key_code
+            && binding.modifier_codes.iter().all(|group| {
+                group.iter().any(|modifier| {
+                    self.by_device
+                        .values()
+                        .any(|keys| keys.contains(modifier))
+                })
+            })
+    }
+
+    fn remove_device(&mut self, device: &Path) {
+        self.by_device.remove(device);
+    }
+}
+
 /// Spawn the hotkey listener task and return a receiver for trigger events.
 pub fn spawn_listener(binding: Arc<RwLock<HotkeyBinding>>) -> mpsc::Receiver<HotkeyEvent> {
+    let (rx, _status) = spawn_listener_with_status(binding);
+    rx
+}
+
+/// Spawn the hotkey listener task and return both the event receiver and a live status handle.
+pub fn spawn_listener_with_status(
+    binding: Arc<RwLock<HotkeyBinding>>,
+) -> (
+    mpsc::Receiver<HotkeyEvent>,
+    Arc<RwLock<HotkeyListenerStatus>>,
+) {
     let (tx, rx) = mpsc::channel(8);
+    let status = Arc::new(RwLock::new(HotkeyListenerStatus::Initializing));
+    let status_handle = Arc::clone(&status);
 
     tokio::spawn(async move {
-        let device_paths = discover_input_devices();
-        if device_paths.is_empty() {
-            tracing::warn!("No /dev/input event devices found; hotkey listener will remain idle");
-            std::future::pending::<()>().await;
-            return;
-        }
-
-        tracing::info!(
-            "Starting hotkey listener across {} input devices",
-            device_paths.len()
-        );
-
-        for path in device_paths {
-            let sender = tx.clone();
-            let binding = Arc::clone(&binding);
-            tokio::task::spawn_blocking(move || {
-                if let Err(err) = listen_for_hotkeys(&path, sender, binding) {
-                    tracing::debug!(path = %path.display(), error = %err, "Failed to read input device");
+        if portal::is_portal_available() {
+            if let Ok(mut guard) = status.write() {
+                *guard = HotkeyListenerStatus::PortalActive;
+            }
+            tracing::info!("Using XDG GlobalShortcuts portal for global hotkeys");
+            let portal_tx = tx.clone();
+            let portal_binding = Arc::clone(&binding);
+            let portal_result = tokio::task::spawn_blocking(move || {
+                portal::run_portal_listener(portal_tx, portal_binding)
+            })
+            .await;
+            match portal_result {
+                Ok(Ok(())) => return,
+                Ok(Err(err)) => {
+                    tracing::warn!(error = %err, "XDG GlobalShortcuts portal unavailable; falling back to evdev");
                 }
-            });
+                Err(err) => {
+                    tracing::warn!(error = %err, "XDG GlobalShortcuts task failed; falling back to evdev");
+                }
+            }
         }
 
-        std::future::pending::<()>().await;
+        let key_state = Arc::new(Mutex::new(SharedKeyState::default()));
+        let active_devices = Arc::new(Mutex::new(HashSet::<PathBuf>::new()));
+        let mut warned_permission_denied = false;
+        let mut warned_no_devices = false;
+
+        loop {
+            let device_paths = discover_input_devices();
+            let mut saw_permission_denied = false;
+
+            for path in device_paths {
+                {
+                    let mut active = match active_devices.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    if !active.insert(path.clone()) {
+                        continue;
+                    }
+                }
+
+                let file = match File::open(&path) {
+                    Ok(file) => file,
+                    Err(err) => {
+                        if let Ok(mut active) = active_devices.lock() {
+                            active.remove(&path);
+                        }
+                        if err.kind() == io::ErrorKind::PermissionDenied {
+                            saw_permission_denied = true;
+                        } else {
+                            tracing::debug!(
+                                path = %path.display(),
+                                error = %err,
+                                "Failed to open input device"
+                            );
+                        }
+                        continue;
+                    }
+                };
+
+                let sender = tx.clone();
+                let binding = Arc::clone(&binding);
+                let key_state = Arc::clone(&key_state);
+                let active_devices = Arc::clone(&active_devices);
+                let device_path = path.clone();
+
+                tokio::task::spawn_blocking(move || {
+                    if let Err(err) =
+                        listen_for_hotkeys(&device_path, file, sender, binding, &key_state)
+                    {
+                        tracing::debug!(
+                            path = %device_path.display(),
+                            error = %err,
+                            "Input device listener stopped"
+                        );
+                    }
+                    if let Ok(mut state) = key_state.lock() {
+                        state.remove_device(&device_path);
+                    }
+                    if let Ok(mut active) = active_devices.lock() {
+                        active.remove(&device_path);
+                    }
+                });
+            }
+
+            let active_count = active_devices.lock().map(|g| g.len()).unwrap_or(0);
+            let next_status = if active_count > 0 {
+                warned_permission_denied = false;
+                warned_no_devices = false;
+                HotkeyListenerStatus::Active
+            } else if saw_permission_denied {
+                if !warned_permission_denied {
+                    tracing::warn!(
+                        "Permission denied reading /dev/input/event* devices; global hotkeys will not work until your user has read access (e.g. member of the 'input' group or udev rule)"
+                    );
+                    warned_permission_denied = true;
+                }
+                HotkeyListenerStatus::PermissionDenied
+            } else {
+                if !warned_no_devices {
+                    tracing::warn!("No readable /dev/input/event* devices found; hotkey listener is idle");
+                    warned_no_devices = true;
+                }
+                HotkeyListenerStatus::NoDevices
+            };
+
+            if let Ok(mut guard) = status.write() {
+                *guard = next_status;
+            }
+
+            tokio::time::sleep(RESCAN_INTERVAL).await;
+        }
     });
 
-    rx
+    (rx, status_handle)
 }
 
 pub fn default_binding() -> HotkeyBinding {
@@ -84,12 +250,12 @@ fn discover_input_devices() -> Vec<PathBuf> {
 
 fn listen_for_hotkeys(
     path: &Path,
+    mut file: File,
     tx: mpsc::Sender<HotkeyEvent>,
     binding: Arc<RwLock<HotkeyBinding>>,
+    key_state: &Mutex<SharedKeyState>,
 ) -> io::Result<()> {
-    let mut file = File::open(path)?;
     let mut buffer = [0u8; 24];
-    let mut pressed_keys = std::collections::HashSet::new();
 
     loop {
         file.read_exact(&mut buffer)?;
@@ -103,8 +269,17 @@ fn listen_for_hotkeys(
 
         let current_binding = binding
             .read()
-            .map_err(|_| io::Error::other("hotkey settings lock was poisoned"))?;
-        if let Some(event) = detect_hotkey_event(&mut pressed_keys, &current_binding, code, value) {
+            .map_err(|_| io::Error::other("hotkey settings lock was poisoned"))?
+            .clone();
+
+        let event = {
+            let mut state = key_state
+                .lock()
+                .map_err(|_| io::Error::other("hotkey key state lock was poisoned"))?;
+            state.handle_event(path, &current_binding, code, value)
+        };
+
+        if let Some(event) = event {
             if tx.blocking_send(event).is_err() {
                 return Ok(());
             }
@@ -112,8 +287,9 @@ fn listen_for_hotkeys(
     }
 }
 
+#[cfg(test)]
 fn detect_hotkey_event(
-    pressed_keys: &mut std::collections::HashSet<u16>,
+    pressed_keys: &mut HashSet<u16>,
     binding: &HotkeyBinding,
     code: u16,
     value: i32,
@@ -138,8 +314,11 @@ fn detect_hotkey_event(
 
 #[cfg(test)]
 mod tests {
-    use super::{default_binding, detect_hotkey_event, HotkeyBinding, HotkeyEvent};
+    use super::{
+        default_binding, detect_hotkey_event, HotkeyBinding, HotkeyEvent, SharedKeyState,
+    };
     use std::collections::HashSet;
+    use std::path::Path;
 
     #[test]
     fn detects_the_configured_hotkey_with_either_modifier_key() {
@@ -183,5 +362,19 @@ mod tests {
         let event = detect_hotkey_event(&mut pressed_keys, &binding, 57, 0);
         assert_eq!(event, None);
         assert!(!pressed_keys.contains(&57));
+    }
+
+    #[test]
+    fn detects_hotkey_across_separate_input_devices() {
+        let binding = default_binding();
+        let mut state = SharedKeyState::default();
+        let dev_a = Path::new("/dev/input/event0");
+        let dev_b = Path::new("/dev/input/event1");
+
+        assert_eq!(state.handle_event(dev_a, &binding, 125, 1), None);
+        assert_eq!(
+            state.handle_event(dev_b, &binding, 57, 1),
+            Some(HotkeyEvent::Launch)
+        );
     }
 }

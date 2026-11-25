@@ -4,6 +4,7 @@ pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
 pub mod file_search;
+pub mod snippets;
 pub mod system_control;
 
 /// A single result item shown in the launcher.
@@ -25,6 +26,7 @@ pub enum ResultKind {
     Calculation { expression: String, value: f64 },
     SystemControl { action: SystemControlAction },
     ClipboardHistory { id: u64 },
+    Snippet { id: u64, keyword: String, content: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
