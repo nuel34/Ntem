@@ -12,17 +12,64 @@ import {
 type Props = {
   settings: AppSettings;
   onChange: (settings: AppSettings) => void;
-  showClipboardSettings?: boolean;
+  hotkeyStatus?: string;
+  section?: "general" | "clipboard" | "all";
   clipboardHistoryCount?: number;
   onClearClipboardHistory?: () => void;
 };
 
 const modifierOrder: HotkeyModifier[] = ["super", "ctrl", "alt", "shift"];
 
+const HOTKEY_PRESETS: Array<{
+  label: string;
+  modifiers: HotkeyModifier[];
+  key: string;
+}> = [
+  { label: "Super + Space", modifiers: ["super"], key: "Space" },
+  { label: "Ctrl + Space", modifiers: ["ctrl"], key: "Space" },
+  { label: "Alt + Space", modifiers: ["alt"], key: "Space" },
+];
+
+const THEME_OPTIONS: Array<{
+  value: ThemePreference;
+  label: string;
+  description: string;
+}> = [
+  { value: "system", label: "System", description: "Follow desktop" },
+  { value: "dark", label: "Dark", description: "Low-glare dark" },
+  { value: "light", label: "Light", description: "Crisp daylight" },
+];
+
+const RETENTION_OPTIONS: Array<{ value: ClipboardRetentionDays; label: string }> = [
+  { value: 1, label: "1 day" },
+  { value: 7, label: "7 days" },
+  { value: 30, label: "30 days" },
+  { value: null, label: "Forever" },
+];
+
+const LIMIT_OPTIONS: Array<{ value: ClipboardMaxItems; label: string }> = [
+  { value: 100, label: "100" },
+  { value: 500, label: "500" },
+  { value: 1000, label: "1,000" },
+  { value: null, label: "Unlimited" },
+];
+
+function hotkeyEquals(
+  a: AppSettings["hotkey"],
+  b: { modifiers: HotkeyModifier[]; key: string },
+) {
+  return (
+    a.key === b.key &&
+    a.modifiers.length === b.modifiers.length &&
+    a.modifiers.every((mod, idx) => mod === b.modifiers[idx])
+  );
+}
+
 export default function Preferences({
   settings,
   onChange,
-  showClipboardSettings = false,
+  hotkeyStatus,
+  section = "all",
   clipboardHistoryCount = 0,
   onClearClipboardHistory,
 }: Props) {
@@ -32,6 +79,7 @@ export default function Preferences({
   function captureHotkey(event: KeyboardEvent<HTMLButtonElement>) {
     if (!recording) return;
     event.preventDefault();
+    event.stopPropagation();
 
     if (event.key === "Escape") {
       setRecording(false);
@@ -39,31 +87,36 @@ export default function Preferences({
       return;
     }
 
-    if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) {
+    if (["Meta", "Super", "Control", "Alt", "Shift", "OS", "Hyper"].includes(event.key)) {
       setCaptureMessage("Press a modifier and a supported key together.");
       return;
     }
 
     if (!isSupportedHotkeyKey(event.code)) {
-      setCaptureMessage("That key is not supported. Try a letter, number, or function key.");
+      setCaptureMessage("Unsupported key. Try Space, a letter, number, or F1–F12.");
       return;
     }
 
     const modifiers = modifierOrder.filter((modifier) => {
       switch (modifier) {
         case "super":
-          return event.metaKey;
+          return (
+            event.metaKey ||
+            event.getModifierState("Super") ||
+            event.getModifierState("Meta") ||
+            event.getModifierState("OS")
+          );
         case "ctrl":
-          return event.ctrlKey;
+          return event.ctrlKey || event.getModifierState("Control");
         case "alt":
-          return event.altKey;
+          return event.altKey || event.getModifierState("Alt");
         case "shift":
-          return event.shiftKey;
+          return event.shiftKey || event.getModifierState("Shift");
       }
     });
 
     if (modifiers.length === 0) {
-      setCaptureMessage("A launcher shortcut must include at least one modifier.");
+      setCaptureMessage("Include at least one modifier (Super, Ctrl, Alt, or Shift).");
       return;
     }
 
@@ -75,167 +128,233 @@ export default function Preferences({
     setCaptureMessage("");
   }
 
-  function changeTheme(theme: ThemePreference) {
-    onChange({ ...settings, theme });
-  }
-
-  function handleThemeChange(value: string) {
-    if (value === "system" || value === "light" || value === "dark") {
-      changeTheme(value);
-    }
-  }
-
-  function changeClipboardRetention(value: string) {
-    let retentionDays: ClipboardRetentionDays;
-    switch (value) {
-      case "1":
-        retentionDays = 1;
-        break;
-      case "7":
-        retentionDays = 7;
-        break;
-      case "30":
-        retentionDays = 30;
-        break;
-      case "forever":
-        retentionDays = null;
-        break;
-      default:
-        return;
-    }
-
-    onChange({
-      ...settings,
-      clipboardHistory: { ...settings.clipboardHistory, retentionDays },
-    });
-  }
-
-  function changeClipboardLimit(value: string) {
-    let maxItems: ClipboardMaxItems;
-    switch (value) {
-      case "100":
-        maxItems = 100;
-        break;
-      case "500":
-        maxItems = 500;
-        break;
-      case "1000":
-        maxItems = 1000;
-        break;
-      case "unlimited":
-        maxItems = null;
-        break;
-      default:
-        return;
-    }
-
-    onChange({
-      ...settings,
-      clipboardHistory: { ...settings.clipboardHistory, maxItems },
-    });
-  }
+  const showGeneral = section === "all" || section === "general";
+  const showClipboard = section === "clipboard";
 
   return (
     <div className="preferences">
-      <label className="preference">
-        <span className="preference-label">Launcher hotkey</span>
-        <span className="preference-description">
-          Use a modifier such as Super, Ctrl, Alt, or Shift.
-        </span>
-        <button
-          className={`hotkey-capture${recording ? " recording" : ""}`}
-          onBlur={() => {
-            if (recording) setRecording(false);
-          }}
-          onClick={() => {
-            setCaptureMessage("");
-            setRecording(true);
-          }}
-          onKeyDown={captureHotkey}
-          type="button"
-        >
-          {recording ? "Press your shortcut..." : formatHotkey(settings.hotkey)}
-        </button>
-        {captureMessage && (
-          <span className="capture-message" role="status">
-            {captureMessage}
-          </span>
-        )}
-      </label>
+      {showGeneral && (
+        <>
+          <section className="pref-card">
+            <div className="pref-card-header">
+              <div>
+                <h2 className="preference-label">Launcher shortcut</h2>
+                <p className="preference-description">
+                  Toggle Vela from anywhere. Choose a preset or click to record your own.
+                </p>
+              </div>
+              <span
+                className={`status-pill status-${hotkeyStatus ?? "initializing"}`}
+                title="Linux global hotkey listener status"
+              >
+                {hotkeyStatus === "portal_active"
+                  ? "XDG Portal active"
+                  : hotkeyStatus === "active"
+                    ? "Listener active"
+                    : hotkeyStatus === "permission_denied"
+                      ? "Needs /dev/input access"
+                      : hotkeyStatus === "no_devices"
+                        ? "No input devices"
+                        : "Checking..."}
+              </span>
+            </div>
 
-      <label className="preference" htmlFor="theme">
-        <span className="preference-label">Appearance</span>
-        <span className="preference-description">
-          Follow your desktop theme or choose one for Vela.
-        </span>
-        <select
-          id="theme"
-          onChange={(event) => handleThemeChange(event.target.value)}
-          value={settings.theme}
-        >
-          <option value="system">Match system</option>
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
-        </select>
-      </label>
+            <div className="hotkey-row">
+              <button
+                className={`hotkey-capture${recording ? " recording" : ""}`}
+                onBlur={() => {
+                  if (recording) setRecording(false);
+                }}
+                onClick={() => {
+                  setCaptureMessage("");
+                  setRecording(true);
+                }}
+                onKeyDown={captureHotkey}
+                type="button"
+              >
+                <span className="hotkey-capture-value">
+                  {recording ? "Press shortcut keys..." : formatHotkey(settings.hotkey)}
+                </span>
+                <span className="hotkey-capture-hint">
+                  {recording ? "Esc to cancel" : "Click to record"}
+                </span>
+              </button>
 
-      {showClipboardSettings && (
-        <section aria-label="Clipboard history settings" className="clipboard-preferences">
-          <h2>Clipboard history</h2>
-          <label className="clipboard-toggle">
-            <input
-              checked={settings.clipboardHistory.captureEnabled}
-              onChange={(event) =>
-                onChange({
-                  ...settings,
-                  clipboardHistory: {
-                    ...settings.clipboardHistory,
-                    captureEnabled: event.target.checked,
-                  },
-                })
-              }
-              type="checkbox"
-            />
-            <span>Capture copied items</span>
-          </label>
-          <label className="preference" htmlFor="clipboard-retention">
-            <span className="preference-label">Keep history for</span>
-            <select
-              id="clipboard-retention"
-              onChange={(event) => changeClipboardRetention(event.target.value)}
-              value={settings.clipboardHistory.retentionDays ?? "forever"}
+              <div className="preset-group" role="group" aria-label="Shortcut presets">
+                {HOTKEY_PRESETS.map((preset) => {
+                  const active = hotkeyEquals(settings.hotkey, preset);
+                  return (
+                    <button
+                      key={preset.label}
+                      className={`pill-button${active ? " active" : ""}`}
+                      onClick={() => {
+                        setRecording(false);
+                        setCaptureMessage("");
+                        onChange({
+                          ...settings,
+                          hotkey: { modifiers: preset.modifiers, key: preset.key },
+                        });
+                      }}
+                      type="button"
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {captureMessage && (
+              <p className="capture-message" role="status">
+                {captureMessage}
+              </p>
+            )}
+
+            {hotkeyStatus === "permission_denied" && (
+              <div className="warning-banner" role="status">
+                <strong>Global shortcuts blocked:</strong> Vela cannot read{" "}
+                <code>/dev/input/event*</code>. Run{" "}
+                <code>sudo usermod -aG input $USER</code> and log back in, or bind Vela in
+                your desktop shortcut settings.
+              </div>
+            )}
+          </section>
+
+          <section className="pref-card">
+            <div className="pref-card-header">
+              <div>
+                <h2 className="preference-label">Appearance</h2>
+                <p className="preference-description">
+                  Follow your Linux desktop theme or pick a fixed look.
+                </p>
+              </div>
+            </div>
+
+            <div className="theme-grid" role="radiogroup" aria-label="Appearance theme">
+              {THEME_OPTIONS.map((option) => {
+                const active = settings.theme === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    aria-checked={active}
+                    className={`theme-card${active ? " active" : ""}`}
+                    onClick={() => onChange({ ...settings, theme: option.value })}
+                    role="radio"
+                    type="button"
+                  >
+                    <span className={`theme-swatch swatch-${option.value}`} aria-hidden="true">
+                      <span className="swatch-bar" />
+                      <span className="swatch-line" />
+                    </span>
+                    <span className="theme-card-title">{option.label}</span>
+                    <span className="theme-card-desc">{option.description}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {showClipboard && (
+        <section aria-label="Clipboard history settings" className="pref-card">
+          <div className="pref-card-header">
+            <div>
+              <h2 className="preference-label">Clipboard history</h2>
+              <p className="preference-description">
+                Store copied text, rich text, images, and file paths locally. Type{" "}
+                <code>clipboard</code> in Vela to search them.
+              </p>
+            </div>
+            <label className="switch-label">
+              <input
+                checked={settings.clipboardHistory.captureEnabled}
+                onChange={(event) =>
+                  onChange({
+                    ...settings,
+                    clipboardHistory: {
+                      ...settings.clipboardHistory,
+                      captureEnabled: event.target.checked,
+                    },
+                  })
+                }
+                type="checkbox"
+              />
+              <span>{settings.clipboardHistory.captureEnabled ? "Enabled" : "Paused"}</span>
+            </label>
+          </div>
+
+          <div className="pref-split">
+            <div className="pref-field">
+              <span className="field-label">Keep history for</span>
+              <div className="pill-group" role="group" aria-label="Keep history for">
+                {RETENTION_OPTIONS.map((option) => {
+                  const active = settings.clipboardHistory.retentionDays === option.value;
+                  return (
+                    <button
+                      key={option.label}
+                      className={`pill-button${active ? " active" : ""}`}
+                      onClick={() =>
+                        onChange({
+                          ...settings,
+                          clipboardHistory: {
+                            ...settings.clipboardHistory,
+                            retentionDays: option.value,
+                          },
+                        })
+                      }
+                      type="button"
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pref-field">
+              <span className="field-label">Maximum items</span>
+              <div className="pill-group" role="group" aria-label="Maximum history items">
+                {LIMIT_OPTIONS.map((option) => {
+                  const active = settings.clipboardHistory.maxItems === option.value;
+                  return (
+                    <button
+                      key={option.label}
+                      className={`pill-button${active ? " active" : ""}`}
+                      onClick={() =>
+                        onChange({
+                          ...settings,
+                          clipboardHistory: {
+                            ...settings.clipboardHistory,
+                            maxItems: option.value,
+                          },
+                        })
+                      }
+                      type="button"
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="clipboard-footer">
+            <span className="preference-description">
+              {clipboardHistoryCount === 0
+                ? "No saved clipboard entries."
+                : `${clipboardHistoryCount} saved ${clipboardHistoryCount === 1 ? "entry" : "entries"} stored locally.`}
+            </span>
+            <button
+              className="secondary-button danger-button clear-history-button"
+              disabled={clipboardHistoryCount === 0}
+              onClick={() => onClearClipboardHistory?.()}
+              type="button"
             >
-              <option value="1">1 day</option>
-              <option value="7">7 days</option>
-              <option value="30">30 days</option>
-              <option value="forever">Keep forever</option>
-            </select>
-          </label>
-          <label className="preference" htmlFor="clipboard-limit">
-            <span className="preference-label">Maximum history items</span>
-            <select
-              id="clipboard-limit"
-              onChange={(event) => changeClipboardLimit(event.target.value)}
-              value={settings.clipboardHistory.maxItems ?? "unlimited"}
-            >
-              <option value="100">100 items</option>
-              <option value="500">500 items</option>
-              <option value="1000">1,000 items</option>
-              <option value="unlimited">Unlimited</option>
-            </select>
-          </label>
-          <p className="preference-description">
-            Text, rich text, images, and file references are stored locally and may contain
-            sensitive information. Save settings to pause capture before copying private items.
-          </p>
-          <button
-            className="secondary-button clear-history-button"
-            disabled={clipboardHistoryCount === 0}
-            onClick={() => onClearClipboardHistory?.()}
-            type="button"
-          >
-            Clear history ({clipboardHistoryCount})
-          </button>
+              Clear history
+            </button>
+          </div>
         </section>
       )}
     </div>

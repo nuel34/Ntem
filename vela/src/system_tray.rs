@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, Runtime,
+    AppHandle, Emitter, Manager, Runtime,
 };
 
 pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
@@ -42,7 +42,9 @@ pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
 
 fn show_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        let _ = app.emit("vela://focus-search", ());
     }
 }

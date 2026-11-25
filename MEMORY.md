@@ -1,0 +1,39 @@
+# Vela Project Memory
+
+> Persistent handoff & context file for agents working across machines/sessions.
+
+## Repository & Workflow Rules
+- **Workspace**: Vela (Raycast-inspired Linux launcher: `vela` Tauri host, `vela-core` engine, `vela-hotkey` evdev listener, `frontend` TypeScript/React UI).
+- **Git Branching Rule**: Always create a dedicated branch for every fix, feature, or change (never commit directly to `main`) so bugs can be traced and reverted cleanly. User handles pushing to `origin` (`https://github.com/nuel34/Vela.git`).
+- **Build & Test**:
+  - Frontend: `cd frontend && npm ci && npm run build`
+  - Rust: `cargo test` / `cargo build --release`
+  - Note: Linux-targeted (`evdev` `/dev/input`, WebKitGTK, X11/Wayland); Windows dev machine may not have `cargo`/`node` installed.
+
+## Current Branch & Status
+- **Branch**: `feat/snippets-and-portal-shortcuts` (created from `fix/linux-keybindings`; uncommitted working-tree changes ready to commit & push).
+- **Remaining Roadmap Features** (from `README.md`):
+  - [ ] Extensions API (plugin system for custom result providers)
+  - [x] Snippet Manager (text snippets with keyword triggers)
+  - [ ] Web shortcuts (`g <query>`, `yt <query>`, etc.)
+  - [ ] Frecency ranking (frequency + recency weighting)
+  - [x] XDG portal global shortcuts (reduce `/dev/input` permission requirements)
+  - Note: `vela-core/src/file_search.rs` (`search_files`) exists but is not yet wired into `search_results` in `vela/src/main.rs`.
+
+## Recent Changes (Uncommitted on `fix/linux-keybindings`)
+1. **`vela-hotkey/src/lib.rs` & `vela-hotkey/src/portal.rs`**:
+   - Added XDG Desktop Portal `org.freedesktop.portal.GlobalShortcuts` support via `gdbus` (`format_portal_trigger`, `CreateSession`, `BindShortcuts`, `monitor` `Activated`), with automatic fallback to `evdev`.
+   - Replaced per-device `pressed_keys` with shared `Mutex<SharedKeyState>` keyed by device `PathBuf` so modifiers and keys on separate `/dev/input/event*` devices still trigger.
+   - Cloned `HotkeyBinding` and dropped locks before `tx.blocking_send` to avoid deadlocks with `save_settings`.
+   - Added 5-second `/dev/input` rescanning for hotplugged keyboards and cleanup on disconnect.
+   - Added `HotkeyListenerStatus` (`Initializing`, `PortalActive`, `Active`, `PermissionDenied`, `NoDevices`), `spawn_listener_with_status`, and `tracing::warn!` on `PermissionDenied`.
+2. **`vela-core/src/snippets.rs` & `vela-core/src/lib.rs`**:
+   - Added `Snippet` & `SnippetStore` with atomic JSON persistence, duplicate-keyword validation, CRUD, and keyword-trigger-prioritized fuzzy search, plus `ResultKind::Snippet`.
+3. **`vela/src/main.rs` & `vela/src/system_tray.rs`**:
+   - Global hotkey now toggles hide when window is visible and focused; otherwise unminimizes, shows, focuses, and emits `vela://focus-search` (also emitted from `system_tray::show_window`).
+   - Added `parse_desktop_exec` to handle quoted `.desktop` `Exec=` arguments, strip `%f`/`%F`/`%u`/`%U`/etc. field codes, and detach stdio (`Stdio::null()`).
+   - Added `get_hotkey_status`, `list_snippets`, `save_snippet`, `delete_snippet` Tauri commands; wired `snippets`/`snippet` search and keyword trigger matching into `search_results`, and clipboard copy for `ResultKind::Snippet` in `launch_result`.
+4. **`frontend/src/App.tsx`, `frontend/src/Preferences.tsx`, `frontend/src/styles.css`**:
+   - Added window-level `keydown` handling (`ArrowUp`, `ArrowDown`, `Enter`, `Escape`, auto-focusing search input), `vela://focus-search` listener with async disposal guard, window `focus` listener, resize only on `isExpanded` change, and hiding launcher after launching non-calculation items.
+   - Improved Linux `Super` key capture (`Super`/`OS`/`Hyper` + `getModifierState("Super")`) and stopped `Escape` propagation while recording.
+   - Reworked Onboarding and Settings: fixed `760x480` clipping (`height: 100%` + scrollable `.setup-scroll` + sticky `.setup-actions` footer), added tabbed Settings (`General`, `Clipboard`, `Snippets`, `Commands`), unsaved-changes indicator, shortcut presets, live `XDG Portal active` / `/dev/input` status pill + `usermod` hint, visual theme cards (`System`, `Dark`, `Light`), segmented pill controls for clipboard retention/limit, Snippets CRUD UI, and onboarding quick tips.
