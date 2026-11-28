@@ -24,7 +24,7 @@ use vela_core::{
     calculator, command_palette,
     command_palette::builtin_commands,
     snippets::{Snippet, SnippetStore},
-    ResultItem, ResultKind, SystemControlAction,
+    ResultItem, ResultKind,
 };
 
 struct LauncherIndex {
@@ -657,8 +657,9 @@ fn main() {
             }
 
             let app_handle = app.handle().clone();
-            let (mut hotkey_events, hotkey_status) =
-                vela_hotkey::spawn_listener_with_status(hotkey_binding);
+            let (mut hotkey_events, hotkey_status) = tauri::async_runtime::block_on(async {
+                vela_hotkey::spawn_listener_with_status(hotkey_binding)
+            });
             app.manage(HotkeyStatusHandle(hotkey_status));
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = hotkey_events.recv().await {
