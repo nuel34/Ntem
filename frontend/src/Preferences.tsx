@@ -104,7 +104,7 @@ export default function Preferences({
             event.metaKey ||
             event.getModifierState("Super") ||
             event.getModifierState("Meta") ||
-            event.getModifierState("OS")
+            event.nativeEvent.getModifierState("OS")
           );
         case "ctrl":
           return event.ctrlKey || event.getModifierState("Control");

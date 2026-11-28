@@ -130,7 +130,7 @@ impl ClipboardHistoryStore {
         settings: &ClipboardHistorySettings,
     ) -> Result<(), String> {
         let expected_len = width
-            .checked_mul(*height)
+            .checked_mul(height)
             .and_then(|pixels| pixels.checked_mul(4))
             .ok_or_else(|| "Clipboard image dimensions are too large".to_string())?;
         if width == 0 || height == 0 || bytes.len() != expected_len {
@@ -243,7 +243,7 @@ impl ClipboardHistoryStore {
             format!("Could not read clipboard image {}: {error}", path.display())
         })?;
         let expected_len = width
-            .checked_mul(height)
+            .checked_mul(*height)
             .and_then(|pixels| pixels.checked_mul(4))
             .ok_or_else(|| "Clipboard image dimensions are too large".to_string())?;
         if bytes.len() != expected_len {
