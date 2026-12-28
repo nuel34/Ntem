@@ -96,7 +96,7 @@ EOF
     ;;
 arch)
     pacman -Syu --noconfirm --needed base-devel curl nodejs npm rust \
-        webkit2gtk-4.1 libayatana-appindicator librsvg
+        webkit2gtk-4.1 libayatana-appindicator librsvg xdg-utils
     build
     install_files /build/package
     # makepkg refuses to run as root.
