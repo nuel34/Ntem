@@ -76,7 +76,7 @@ podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" debian:13 /src/packaging/b
 podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" debian:13 /src/packaging/check-install.sh
 ```
 
-A tag such as `v0.2.0` makes all four on GitHub and publishes them as a release.
+A tag such as `v0.2.0` makes all four on GitHub, signs them and publishes them as a release. The release notes tell how to check the signature.
 
 ---
 
