@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn use_fades_and_survives_a_restart() {
-        let path = std::env::temp_dir().join(format!("vela-usage-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ntem-usage-{}.json", std::process::id()));
         let _ = fs::remove_file(&path);
         let store = UsageStore::load(path.clone());
         let start = now();

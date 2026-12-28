@@ -4,7 +4,7 @@ use crate::{ResultItem, ResultKind};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Words Vela uses itself, so nothing else may claim them.
+/// Words Ntem uses itself, so nothing else may claim them.
 pub const RESERVED_KEYWORDS: [&str; 7] = [
     "clipboard", "snippet", "snippets", "file", "files", "volume", "brightness",
 ];
@@ -40,7 +40,7 @@ pub fn check_keyword(keyword: &str) -> Result<(), String> {
         return Err("A keyword must be one word".to_string());
     }
     if RESERVED_KEYWORDS.contains(&keyword.to_lowercase().as_str()) {
-        return Err(format!("Vela already uses the keyword \"{keyword}\""));
+        return Err(format!("Ntem already uses the keyword \"{keyword}\""));
     }
     Ok(())
 }

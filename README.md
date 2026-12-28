@@ -1,4 +1,4 @@
-# Vela
+# Ntem
 
 > A Raycast-inspired application launcher for Linux with a TypeScript/React interface and a Rust system-integration host.
 
@@ -6,6 +6,8 @@
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
 
 ---
+
+Ntem was called Vela until December 2026. It moves your old settings and history over the first time it starts.
 
 ## Features
 
@@ -17,12 +19,12 @@
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Vela from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
-- **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
+- **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
+- **System Tray** — access Ntem from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Ntem because the window backend cannot reliably hide and restore windows.
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
-- **Extensions** — add results from your own programs, in any language. See [Writing a Vela extension](docs/extensions.md).
-- **Themes** — light, dark, or matching the desktop. On Omarchy, Vela takes on the colours of the current theme.
+- **Extensions** — add results from your own programs, in any language. See [Writing a Ntem extension](docs/extensions.md).
+- **Themes** — light, dark, or matching the desktop. On Omarchy, Ntem takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings.
@@ -58,7 +60,7 @@ Then build the Rust host:
 cargo build --release
 ```
 
-The compiled binary will be at `target/release/vela`.
+The compiled binary will be at `target/release/ntem`.
 
 ## Release Packaging
 
@@ -70,9 +72,9 @@ The project is designed to run on Ubuntu, Debian, Arch, and other Linux distribu
 
 This creates:
 
-- `dist/vela-<version>-linux-<arch>.tar.gz` — portable Linux build
-- `dist/vela_<version>_<arch>.deb` — Debian/Ubuntu package
-- `dist/vela-<version>-<arch>-arch.pkg.tar.zst` — Arch package
+- `dist/ntem-<version>-linux-<arch>.tar.gz` — portable Linux build
+- `dist/ntem_<version>_<arch>.deb` — Debian/Ubuntu package
+- `dist/ntem-<version>-<arch>-arch.pkg.tar.zst` — Arch package
 
 ---
 
@@ -81,7 +83,7 @@ This creates:
 After building the frontend as described above, launch the desktop app with:
 
 ```bash
-cargo run -p vela
+cargo run -p ntem
 ```
 
 For live frontend development, install dependencies and run the Tauri CLI from the Rust app directory:
@@ -89,30 +91,30 @@ For live frontend development, install dependencies and run the Tauri CLI from t
 ```bash
 cd frontend
 npm ci
-cd ../vela
+cd ../ntem
 ../frontend/node_modules/.bin/tauri dev
 ```
 
 Set `RUST_LOG=info` for log output:
 
 ```bash
-RUST_LOG=info cargo run -p vela
+RUST_LOG=info cargo run -p ntem
 ```
 
 ### Desktop shortcut
 
-If the global shortcut does not work on your desktop, bind a key to `vela --toggle`
-in the desktop's own settings. It shows or hides the launcher, starts Vela if needed,
-and needs no access to `/dev/input`. `vela --background` starts Vela without showing it.
+If the global shortcut does not work on your desktop, bind a key to `ntem --toggle`
+in the desktop's own settings. It shows or hides the launcher, starts Ntem if needed,
+and needs no access to `/dev/input`. `ntem --background` starts Ntem without showing it.
 
 On Hyprland (Lua configuration):
 
 ```lua
-hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("vela --toggle"))
--- Keeps the keyboard on Vela when the mouse passes over another window.
-hl.window_rule({ match = { class = "^vela$" }, stay_focused = true })
--- Vela draws its own edge, and is see-through below the compact bar.
-hl.window_rule({ match = { class = "^vela$" }, border_size = 0, no_shadow = true, no_blur = true })
+hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("ntem --toggle"))
+-- Keeps the keyboard on Ntem when the mouse passes over another window.
+hl.window_rule({ match = { class = "^ntem$" }, stay_focused = true })
+-- Ntem draws its own edge, and is see-through below the compact bar.
+hl.window_rule({ match = { class = "^ntem$" }, border_size = 0, no_shadow = true, no_blur = true })
 ```
 
 ---
@@ -120,16 +122,16 @@ hl.window_rule({ match = { class = "^vela$" }, border_size = 0, no_shadow = true
 ## Crate Layout
 
 ```
-Vela/
+Ntem/
 ├── Cargo.toml          # Workspace manifest
 ├── frontend/           # TypeScript + React UI
 │   ├── src/App.tsx
 │   └── src/styles.css
-├── vela/               # Binary crate — entry point
+├── ntem/               # Binary crate — entry point
 │   ├── src/main.rs      # Tauri host and UI commands
-│   ├── src/instance.rs  # Single running copy and `vela --toggle`
+│   ├── src/instance.rs  # Single running copy and `ntem --toggle`
 │   └── tauri.conf.json
-├── vela-core/          # Rust library — launcher engine, search, commands
+├── ntem-core/          # Rust library — launcher engine, search, commands
 │   └── src/
 │       ├── lib.rs
 │       ├── app_index.rs        # XDG .desktop file indexer
@@ -137,7 +139,7 @@ Vela/
 │       ├── command_palette.rs  # Built-in system commands
 │       ├── file_search.rs      # In-memory file name search
 │       └── system_control.rs  # Brightness and volume controls
-├── vela-hotkey/        # Library — global keyboard hotkey listener
+├── ntem-hotkey/        # Library — global keyboard hotkey listener
 │   └── src/lib.rs
 └── scripts/
     └── build-release.sh
@@ -145,9 +147,9 @@ Vela/
 
 | Crate | Role |
 |---|---|
-| `vela` | Rust/Tauri host — system integration, tray, settings persistence, and commands exposed to the UI |
-| `vela-core` | Launcher engine: app indexing, calculator, file search, command palette, system controls |
-| `vela-hotkey` | Global keyboard hotkey listener (Super+Space) |
+| `ntem` | Rust/Tauri host — system integration, tray, settings persistence, and commands exposed to the UI |
+| `ntem-core` | Launcher engine: app indexing, calculator, file search, command palette, system controls |
+| `ntem-hotkey` | Global keyboard hotkey listener (Super+Space) |
 | `frontend` | TypeScript/React UI rendered in the Tauri webview |
 
 ---
@@ -174,7 +176,7 @@ Vela/
 - [x] **Calculator** — inline arithmetic evaluation in the search results
 - [x] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [x] **Frecency ranking** — weight results by frequency + recency of launches
-- [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
+- [x] **System tray integration** — tray menu to show Ntem or quit; on X11, window close hides to tray when available
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
 - [x] **XDG portal global shortcuts** — integrate with desktop shortcut portals where supported, reducing direct `/dev/input` access requirements
 

@@ -14,7 +14,7 @@ use crate::{HotkeyBinding, HotkeyEvent};
 const PORTAL_DEST: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
-const SHORTCUT_ID: &str = "vela-launch";
+const SHORTCUT_ID: &str = "ntem-launch";
 
 /// Formats a `HotkeyBinding` into an XDG GlobalShortcuts `preferred_trigger` string
 /// (e.g. `LOGO+space`, `CTRL+ALT+a`).
@@ -142,8 +142,8 @@ pub fn run_portal_listener(
     }
 
     let pid = std::process::id();
-    let session_token = format!("vela_session_{pid}");
-    let request_token = format!("vela_req_{pid}");
+    let session_token = format!("ntem_session_{pid}");
+    let request_token = format!("ntem_req_{pid}");
 
     let create_output = Command::new("gdbus")
         .args([
@@ -183,7 +183,7 @@ pub fn run_portal_listener(
     };
 
     let bind_arg = format!(
-        "[('{SHORTCUT_ID}', {{'description': <'Toggle Vela launcher'>, 'preferred_trigger': <'{trigger}'>}})]"
+        "[('{SHORTCUT_ID}', {{'description': <'Toggle Ntem launcher'>, 'preferred_trigger': <'{trigger}'>}})]"
     );
     let bind_output = Command::new("gdbus")
         .args([
@@ -296,22 +296,22 @@ mod tests {
 
     #[test]
     fn parses_request_path_and_derives_session_handle() {
-        let stdout = "(objectpath '/org/freedesktop/portal/desktop/request/1_42/vela_req_100',)\n";
+        let stdout = "(objectpath '/org/freedesktop/portal/desktop/request/1_42/ntem_req_100',)\n";
         let req = parse_object_path(stdout).unwrap();
-        assert_eq!(req, "/org/freedesktop/portal/desktop/request/1_42/vela_req_100");
-        let session = derive_session_handle(&req, "vela_session_100").unwrap();
+        assert_eq!(req, "/org/freedesktop/portal/desktop/request/1_42/ntem_req_100");
+        let session = derive_session_handle(&req, "ntem_session_100").unwrap();
         assert_eq!(
             session,
-            "/org/freedesktop/portal/desktop/session/1_42/vela_session_100"
+            "/org/freedesktop/portal/desktop/session/1_42/ntem_session_100"
         );
     }
 
     #[test]
-    fn detects_activated_signal_for_vela_shortcut() {
-        let line = "/org/freedesktop/portal/desktop: org.freedesktop.portal.GlobalShortcuts.Activated (objectpath '/org/freedesktop/portal/desktop/session/1_42/vela_session_100', 'vela-launch', uint64 1234, @a{sv} {})";
+    fn detects_activated_signal_for_ntem_shortcut() {
+        let line = "/org/freedesktop/portal/desktop: org.freedesktop.portal.GlobalShortcuts.Activated (objectpath '/org/freedesktop/portal/desktop/session/1_42/ntem_session_100', 'ntem-launch', uint64 1234, @a{sv} {})";
         assert!(is_shortcut_activated_line(line, SHORTCUT_ID));
         assert!(!is_shortcut_activated_line(
-            "GlobalShortcuts.Deactivated ('vela-launch')",
+            "GlobalShortcuts.Deactivated ('ntem-launch')",
             SHORTCUT_ID
         ));
     }

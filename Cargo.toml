@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["vela", "vela-core", "vela-hotkey"]
+members = ["ntem", "ntem-core", "ntem-hotkey"]
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }

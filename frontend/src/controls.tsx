@@ -164,7 +164,7 @@ function ShortcutRecorder({ settings, onChange }: SettingsProps) {
 
   return (
     <Row
-      detail={message || "Shows or hides Vela from anywhere."}
+      detail={message || "Shows or hides Ntem from anywhere."}
       title="Keyboard shortcut"
     >
       <button
@@ -210,11 +210,11 @@ export function ShortcutSetting(props: SettingsProps) {
       <div>
         <h3>Keyboard shortcut</h3>
         <p>
-          Your desktop handles the shortcut for Vela. In its keyboard settings, choose any keys
+          Your desktop handles the shortcut for Ntem. In its keyboard settings, choose any keys
           and have them run this command:
         </p>
       </div>
-      <CopyCommand command="vela --toggle" onError={props.onError} />
+      <CopyCommand command="ntem --toggle" onError={props.onError} />
     </div>
   );
 }

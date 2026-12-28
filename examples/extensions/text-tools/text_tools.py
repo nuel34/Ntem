@@ -1,4 +1,4 @@
-"""Vela extension: type `text hello world` and press Enter to copy a result."""
+"""Ntem extension: type `text hello world` and press Enter to copy a result."""
 
 import base64
 import json

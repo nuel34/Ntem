@@ -5,9 +5,9 @@ import { api, appIcon, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
 
 const COMMAND_ICONS: Record<string, IconName> = {
-  "vela.clipboard": "clipboard",
-  "vela.snippets": "snippet",
-  "vela.settings": "settings",
+  "ntem.clipboard": "clipboard",
+  "ntem.snippets": "snippet",
+  "ntem.settings": "settings",
   "system.lock": "lock",
   "system.sleep": "moon",
   "system.reboot": "restart",
@@ -47,10 +47,10 @@ function describe({ kind }: ResultItem): Description {
   }
   const id = kind.Command.id;
   if (id.startsWith("type:")) return { icon: "keyboard", label: "Keyword", action: "Use" };
-  const own = id.startsWith("vela.");
+  const own = id.startsWith("ntem.");
   return {
     icon: COMMAND_ICONS[id] ?? "app",
-    label: own ? "Vela" : "System",
+    label: own ? "Ntem" : "System",
     action: own ? "Open" : "Run",
   };
 }
@@ -143,7 +143,7 @@ export default function Launcher({
     focus();
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen("vela://focus-search", () => {
+    void listen("ntem://focus-search", () => {
       focus();
       inputRef.current?.select();
       setShown((count) => count + 1);
@@ -175,10 +175,10 @@ export default function Launcher({
   const activate = useCallback(
     async (item: ResultItem) => {
       const id = commandId(item);
-      if (id === "vela.settings") return onOpenSettings();
-      if (id === "vela.clipboard") return changeQuery("clipboard ");
+      if (id === "ntem.settings") return onOpenSettings();
+      if (id === "ntem.clipboard") return changeQuery("clipboard ");
       if (id.startsWith("type:")) return changeQuery(id.slice(5));
-      if (id === "vela.snippets") return changeQuery("snippets ");
+      if (id === "ntem.snippets") return changeQuery("snippets ");
       try {
         await api.launch(item);
         changeQuery("");
@@ -247,7 +247,7 @@ export default function Launcher({
 
   const home = !found?.query.trim();
   const heading = (item: ResultItem) => {
-    if (home) return commandId(item).startsWith("vela.") ? "Vela" : "Recent";
+    if (home) return commandId(item).startsWith("ntem.") ? "Ntem" : "Recent";
     return "File" in item.kind ? "Files" : "";
   };
   const searchesClipboard = /^clipboard\b/i.test(query.trim());

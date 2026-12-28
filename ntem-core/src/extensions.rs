@@ -1,6 +1,6 @@
 //! Extensions: folders with an `extension.json` and a program in any language.
 //!
-//! Vela runs `<command> search <query>` and reads a JSON list of results from
+//! Ntem runs `<command> search <query>` and reads a JSON list of results from
 //! its output. A result can open or copy something, or call the program again
 //! with `<command> run <arguments>`. See `docs/extensions.md`.
 
@@ -150,7 +150,7 @@ impl Extension {
             .map_err(|_| format!("{} took too long to answer", self.name))?
             .map_err(|error| format!("Could not read from {}: {error}", self.name))?;
         let results: Vec<ExtensionResult> = serde_json::from_str(&text)
-            .map_err(|error| format!("{} gave an answer Vela can't read: {error}", self.name))?;
+            .map_err(|error| format!("{} gave an answer Ntem can't read: {error}", self.name))?;
         Ok(results
             .into_iter()
             .take(MAX_RESULTS)
@@ -183,7 +183,7 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("vela-ext-{name}-{}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("ntem-ext-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             Self(path)
         }
