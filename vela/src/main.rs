@@ -1,6 +1,7 @@
 //! Vela's Rust host: Linux integration, search, and commands for the TypeScript UI.
 
 mod clipboard_history;
+mod instance;
 mod settings;
 mod system_tray;
 
@@ -17,7 +18,7 @@ use std::{
         Arc, RwLock,
     },
 };
-use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri::{Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
 use vela_core::{
     app_index::index_applications,
@@ -648,6 +649,31 @@ fn main() {
         .with_env_filter(EnvFilter::from_default_env())
         .init();
 
+    let mut request = instance::Request::Show;
+    let mut start_hidden = false;
+    for argument in std::env::args().skip(1) {
+        match argument.as_str() {
+            "--toggle" => request = instance::Request::Toggle,
+            "--background" => start_hidden = true,
+            _ => {
+                eprintln!("Usage: vela [--toggle | --background]");
+                eprintln!("  --toggle      show or hide the launcher, starting Vela if needed");
+                eprintln!("  --background  start without showing the launcher");
+                std::process::exit(if argument == "--help" { 0 } else { 2 });
+            }
+        }
+    }
+    let socket = instance::socket_path();
+    if let Some(path) = &socket {
+        if start_hidden {
+            if std::os::unix::net::UnixStream::connect(path).is_ok() {
+                return;
+            }
+        } else if instance::send(path, request) {
+            return;
+        }
+    }
+
     let applications = index_applications();
     let commands = builtin_commands();
     let tray_available = Arc::new(AtomicBool::new(false));
@@ -704,21 +730,29 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = hotkey_events.recv().await {
                     if matches!(event, vela_hotkey::HotkeyEvent::Launch) {
-                        if let Some(window) = app_handle.get_webview_window("main") {
-                            let visible = window.is_visible().unwrap_or(false);
-                            let focused = window.is_focused().unwrap_or(false);
-                            if visible && focused {
-                                let _ = window.hide();
-                            } else {
-                                let _ = window.unminimize();
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                                let _ = app_handle.emit("vela://focus-search", ());
-                            }
-                        }
+                        system_tray::toggle_window(&app_handle);
                     }
                 }
             });
+
+            if let Some(path) = &socket {
+                let app_handle = app.handle().clone();
+                let result = instance::listen(path, move |request| {
+                    let app = app_handle.clone();
+                    let _ = app_handle.run_on_main_thread(move || match request {
+                        instance::Request::Show => system_tray::show_window(&app),
+                        instance::Request::Toggle => system_tray::toggle_window(&app),
+                    });
+                });
+                if let Err(error) = result {
+                    tracing::warn!(%error, "`vela --toggle` will not reach this copy of Vela");
+                }
+            }
+
+            // The window is created hidden (tauri.conf.json) for `--background`.
+            if !start_hidden {
+                system_tray::show_window(app.handle());
+            }
 
             Ok(())
         })
