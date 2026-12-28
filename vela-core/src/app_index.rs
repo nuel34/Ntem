@@ -70,11 +70,21 @@ fn read_application(path: &Path) -> Option<ResultItem> {
     }
     Some(ResultItem {
         title: text("Name")?,
-        subtitle: None,
+        subtitle: text("Comment").or_else(|| text("GenericName")),
         kind: ResultKind::Application {
             exec: text("Exec")?,
             icon: text("Icon"),
             terminal: flag("Terminal"),
+            keywords: text("GenericName")
+                .into_iter()
+                .chain(
+                    text("Keywords")
+                        .unwrap_or_default()
+                        .split(';')
+                        .map(|word| word.trim().to_string())
+                        .filter(|word| !word.is_empty()),
+                )
+                .collect(),
         },
     })
 }
@@ -145,6 +155,22 @@ mod tests {
         let mut titles: Vec<_> = dirs.index().into_iter().map(|app| app.title).collect();
         titles.sort();
         assert_eq!(titles, ["Mine", "Other"]);
+    }
+
+    #[test]
+    fn keeps_the_description_and_search_words() {
+        let dirs = TempDirs::new("keywords");
+        dirs.write(
+            "system/applications/web.desktop",
+            "Name=Chrome\nGenericName=Web Browser\nComment=Access the Internet\nKeywords=www;internet;\nExec=web",
+        );
+
+        let app = dirs.index().remove(0);
+        assert_eq!(app.subtitle.as_deref(), Some("Access the Internet"));
+        let ResultKind::Application { keywords, .. } = app.kind else {
+            panic!("expected an application");
+        };
+        assert_eq!(keywords, ["Web Browser", "www", "internet"]);
     }
 
     #[test]

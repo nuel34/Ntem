@@ -16,21 +16,7 @@ export type AppSettings = {
     retentionDays: ClipboardRetentionDays;
     maxItems: ClipboardMaxItems;
   };
-};
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  version: 1,
-  onboardingComplete: false,
-  hotkey: {
-    modifiers: ["super"],
-    key: "Space",
-  },
-  theme: "system",
-  clipboardHistory: {
-    captureEnabled: true,
-    retentionDays: 7,
-    maxItems: 500,
-  },
+  searchFiles: boolean;
 };
 
 const supportedKeys = new Set([

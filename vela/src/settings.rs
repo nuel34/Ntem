@@ -22,6 +22,12 @@ pub struct AppSettings {
     pub theme: ThemePreference,
     #[serde(default)]
     pub clipboard_history: ClipboardHistorySettings,
+    #[serde(default = "default_search_files")]
+    pub search_files: bool,
+}
+
+fn default_search_files() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -32,6 +38,7 @@ impl Default for AppSettings {
             hotkey: HotkeyPreference::default(),
             theme: ThemePreference::default(),
             clipboard_history: ClipboardHistorySettings::default(),
+            search_files: default_search_files(),
         }
     }
 }

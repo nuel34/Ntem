@@ -1,6 +1,7 @@
 //! Vela's Rust host: Linux integration, search, and commands for the TypeScript UI.
 
 mod clipboard_history;
+mod desktop;
 mod instance;
 mod settings;
 mod system_tray;
@@ -12,11 +13,13 @@ use settings::{AppSettings, SettingsStore};
 use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
+    path::PathBuf,
     process::{Child, Command as ProcessCommand, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
     },
+    time::{Duration, Instant},
 };
 use tauri::{Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
@@ -24,19 +27,28 @@ use vela_core::{
     app_index::index_applications,
     calculator, command_palette,
     command_palette::builtin_commands,
+    file_search::{index_files, search_files, FileEntry},
+    rank::Ranker,
     snippets::{Snippet, SnippetStore},
-    terminal, ResultItem, ResultKind,
+    terminal,
+    usage::UsageStore,
+    ResultItem, ResultKind,
 };
+
+/// How long the list of files may be out of date before it is read again.
+const FILES_MAX_AGE: Duration = Duration::from_secs(120);
 
 struct LauncherIndex {
     applications: RwLock<Vec<ResultItem>>,
     commands: Vec<ResultItem>,
+    files: RwLock<Vec<FileEntry>>,
+    files_read_at: Mutex<Option<Instant>>,
     refreshing: AtomicBool,
 }
 
-/// Looks for installed and removed apps in the background, so they show up
+/// Looks for new and removed apps and files in the background, so they show up
 /// without restarting Vela.
-fn refresh_applications(app: &tauri::AppHandle) {
+fn refresh_index(app: &tauri::AppHandle) {
     let app = app.clone();
     if app
         .state::<LauncherIndex>()
@@ -46,14 +58,47 @@ fn refresh_applications(app: &tauri::AppHandle) {
         return;
     }
     std::thread::spawn(move || {
-        let applications = index_applications();
         let index = app.state::<LauncherIndex>();
+        let applications = index_applications();
         match index.applications.write() {
             Ok(mut current) => *current = applications,
             Err(_) => tracing::error!("Application index lock was poisoned"),
         }
+        let search_files = app
+            .state::<SettingsStore>()
+            .get()
+            .is_ok_and(|settings| settings.search_files);
+        refresh_files(&index, search_files);
         index.refreshing.store(false, Ordering::Release);
     });
+}
+
+fn refresh_files(index: &LauncherIndex, enabled: bool) {
+    let Ok(mut read_at) = index.files_read_at.lock() else {
+        return;
+    };
+    let files = match (enabled, home_dir()) {
+        (true, Some(home)) => {
+            if read_at.is_some_and(|at| at.elapsed() < FILES_MAX_AGE) {
+                return;
+            }
+            let files = index_files(&home);
+            *read_at = Some(Instant::now());
+            files
+        }
+        _ => {
+            *read_at = None;
+            Vec::new()
+        }
+    };
+    tracing::info!(count = files.len(), "Indexed files");
+    if let Ok(mut current) = index.files.write() {
+        *current = files;
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 struct HotkeyStatusHandle(Arc<RwLock<vela_hotkey::HotkeyListenerStatus>>);
@@ -82,10 +127,15 @@ fn get_settings(store: State<'_, SettingsStore>) -> Result<AppSettings, String> 
 #[tauri::command]
 fn save_settings(
     settings: AppSettings,
+    app: tauri::AppHandle,
     store: State<'_, SettingsStore>,
     history: State<'_, ClipboardHistoryStore>,
 ) -> Result<(), String> {
+    let search_files_changed = store.get()?.search_files != settings.search_files;
     store.save(settings.clone())?;
+    if search_files_changed {
+        refresh_index(&app);
+    }
     history.list(&settings.clipboard_history).map(|_| ())
 }
 
@@ -100,6 +150,11 @@ fn clipboard_history_count(
 #[tauri::command]
 fn clear_clipboard_history(history: State<'_, ClipboardHistoryStore>) -> Result<(), String> {
     history.clear()
+}
+
+#[tauri::command]
+fn clear_recent_items(usage: State<'_, UsageStore>) -> Result<(), String> {
+    usage.clear()
 }
 
 #[tauri::command]
@@ -125,8 +180,12 @@ fn delete_snippet(id: u64, snippets: State<'_, SnippetStore>) -> Result<(), Stri
 
 fn snippet_to_result(snippet: Snippet) -> ResultItem {
     ResultItem {
-        title: format!("{} ({})", snippet.title, snippet.keyword),
-        subtitle: Some(format!("{} — press Enter to copy snippet", preview_text(&snippet.content))),
+        title: snippet.title,
+        subtitle: Some(format!(
+            "{}  {}",
+            snippet.keyword,
+            preview_text(&snippet.content)
+        )),
         kind: ResultKind::Snippet {
             id: snippet.id,
             keyword: snippet.keyword,
@@ -135,119 +194,151 @@ fn snippet_to_result(snippet: Snippet) -> ResultItem {
     }
 }
 
-#[tauri::command]
+/// What the launcher shows before anything is typed: recently used items,
+/// then Vela's own commands.
+fn home_results(index: &LauncherIndex, usage: &UsageStore) -> Result<Vec<ResultItem>, String> {
+    let applications = index
+        .applications
+        .read()
+        .map_err(|_| "Application index lock was poisoned".to_string())?;
+    let is_own = |item: &&ResultItem| {
+        matches!(&item.kind, ResultKind::Command { id } if id.starts_with("vela."))
+    };
+    // Power commands are left out, so Enter on an empty search never reaches them.
+    let mut recent: Vec<_> = applications
+        .iter()
+        .map(|item| (usage.score(&item.kind), item))
+        .filter(|(score, _)| *score > 0.0)
+        .collect();
+    recent.sort_by(|left, right| right.0.total_cmp(&left.0));
+    Ok(recent
+        .into_iter()
+        .take(5)
+        .map(|(_, item)| item)
+        .chain(index.commands.iter().filter(is_own))
+        .cloned()
+        .collect())
+}
+
+/// The rest of the query after one of `words`, such as "clipboard" or "file".
+fn after_prefix<'a>(query: &'a str, words: &[&str]) -> Option<&'a str> {
+    let (first, rest) = query.split_once(' ').unwrap_or((query, ""));
+    words
+        .iter()
+        .any(|word| first.eq_ignore_ascii_case(word))
+        .then(|| rest.trim())
+}
+
+fn find_files(index: &LauncherIndex, query: &str, limit: usize) -> Result<Vec<ResultItem>, String> {
+    let files = index
+        .files
+        .read()
+        .map_err(|_| "File index lock was poisoned".to_string())?;
+    Ok(search_files(
+        &files,
+        query,
+        &home_dir().unwrap_or_default(),
+        limit,
+    ))
+}
+
+#[tauri::command(async)]
 fn search_results(
     query: String,
     index: State<'_, LauncherIndex>,
     history: State<'_, ClipboardHistoryStore>,
     settings: State<'_, SettingsStore>,
     snippets: State<'_, SnippetStore>,
+    usage: State<'_, UsageStore>,
 ) -> Result<Vec<ResultItem>, String> {
-    if query.trim().is_empty() {
-        return Ok(Vec::new());
+    let query = query.trim();
+    if query.is_empty() {
+        return home_results(&index, &usage);
     }
+    let settings = settings.get()?;
 
-    let trimmed_query = query.trim();
-    let lowercase_query = trimmed_query.to_ascii_lowercase();
-    if lowercase_query == "clipboard" || lowercase_query.starts_with("clipboard ") {
-        let clipboard_filter = trimmed_query
-            .get("clipboard".len()..)
-            .unwrap_or_default()
-            .trim();
-        return search_clipboard(
-            if clipboard_filter.eq_ignore_ascii_case("history") {
-                ""
-            } else {
-                clipboard_filter
-            },
-            &history,
-            &settings.get()?.clipboard_history,
-        );
-    }
-
-    if lowercase_query == "snippet"
-        || lowercase_query == "snippets"
-        || lowercase_query.starts_with("snippet ")
-        || lowercase_query.starts_with("snippets ")
-    {
-        let prefix_len = if lowercase_query.starts_with("snippets") {
-            "snippets".len()
+    if let Some(filter) = after_prefix(query, &["clipboard"]) {
+        let filter = if filter.eq_ignore_ascii_case("history") {
+            ""
         } else {
-            "snippet".len()
+            filter
         };
-        let snippet_filter = trimmed_query.get(prefix_len..).unwrap_or_default().trim();
+        return search_clipboard(filter, &history, &settings.clipboard_history);
+    }
+    if let Some(filter) = after_prefix(query, &["snippet", "snippets"]) {
         return Ok(snippets
-            .search(snippet_filter)?
+            .search(filter)?
             .into_iter()
             .take(20)
             .map(snippet_to_result)
             .collect());
     }
-
-    if let Some(action) = vela_core::system_control::parse_query(&query) {
+    if settings.search_files {
+        if let Some(filter) = after_prefix(query, &["file", "files"]).filter(|rest| !rest.is_empty())
+        {
+            return find_files(&index, filter, 30);
+        }
+    }
+    if let Some(action) = vela_core::system_control::parse_query(query) {
         return Ok(vec![vela_core::system_control::result_item(action)]);
     }
 
-    let matcher = SkimMatcherV2::default();
+    let mut results = Vec::new();
+    if query.contains(['+', '-', '*', '/', '%', '(']) {
+        if let Ok(value) = calculator::evaluate(query) {
+            results.push(ResultItem {
+                title: calculator::format_result(value),
+                subtitle: Some(query.to_string()),
+                kind: ResultKind::Calculation {
+                    expression: query.to_string(),
+                    value,
+                },
+            });
+        }
+    }
+
+    let lowercase_query = query.to_lowercase();
+    results.extend(
+        snippets
+            .search(query)?
+            .into_iter()
+            .filter(|snippet| snippet.keyword.to_lowercase().starts_with(&lowercase_query))
+            .take(5)
+            .map(snippet_to_result),
+    );
+
+    let ranker = Ranker::new(query);
     let applications = index
         .applications
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
-    let mut results: Vec<(i64, &ResultItem)> = applications
+    let mut matches: Vec<_> = applications
         .iter()
         .chain(index.commands.iter())
         .filter_map(|item| {
-            matcher
-                .fuzzy_match(&item.title, &query)
-                .map(|score| (score, item))
+            let used = usage.score(&item.kind);
+            let score = match &item.kind {
+                ResultKind::Application { keywords, .. } => {
+                    ranker.score(&item.title, keywords, used)
+                }
+                ResultKind::Command { id } => {
+                    let keywords: Vec<_> = command_palette::command_keywords(id)
+                        .iter()
+                        .map(|word| word.to_string())
+                        .collect();
+                    ranker.score(&item.title, &keywords, used)
+                }
+                _ => None,
+            }?;
+            Some((score, item))
         })
         .collect();
+    matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    results.extend(matches.into_iter().take(12).map(|(_, item)| item.clone()));
 
-    results.sort_by(|left, right| right.0.cmp(&left.0));
-    let mut results = results
-        .into_iter()
-        .take(20)
-        .map(|(_, item)| item.clone())
-        .collect::<Vec<_>>();
-
-    if let Ok(matching_snippets) = snippets.search(trimmed_query) {
-        let trigger_matches = matching_snippets
-            .into_iter()
-            .filter(|snippet| {
-                snippet
-                    .keyword
-                    .to_ascii_lowercase()
-                    .starts_with(&lowercase_query)
-            })
-            .take(5)
-            .map(snippet_to_result)
-            .collect::<Vec<_>>();
-        for (idx, item) in trigger_matches.into_iter().enumerate() {
-            results.insert(idx, item);
-        }
-        results.truncate(20);
+    if settings.search_files && query.chars().count() >= 2 {
+        results.extend(find_files(&index, query, 8)?);
     }
-
-    if query
-        .chars()
-        .any(|character| matches!(character, '+' | '-' | '*' | '/' | '%' | '('))
-    {
-        if let Ok(value) = calculator::evaluate(&query) {
-            results.insert(
-                0,
-                ResultItem {
-                    title: format!("= {}", calculator::format_result(value)),
-                    subtitle: Some(query.trim().to_string()),
-                    kind: ResultKind::Calculation {
-                        expression: query.trim().to_string(),
-                        value,
-                    },
-                },
-            );
-            results.truncate(20);
-        }
-    }
-
     Ok(results)
 }
 
@@ -307,12 +398,12 @@ fn search_clipboard(
             };
             let subtitle = match &entry.content {
                 ClipboardContent::Files { paths } => format!(
-                    "{} file{} — press Enter to copy",
+                    "{} file{}",
                     paths.len(),
                     if paths.len() == 1 { "" } else { "s" }
                 ),
-                ClipboardContent::Image { .. } => "Image — press Enter to copy".to_string(),
-                _ => format!("{content_type} — press Enter to copy"),
+                ClipboardContent::Image { .. } => "Image".to_string(),
+                _ => content_type,
             };
             ResultItem {
                 title,
@@ -417,6 +508,34 @@ fn reap_when_done(mut child: Child) {
 async fn launch_result(
     item: ResultItem,
     history: State<'_, ClipboardHistoryStore>,
+    usage: State<'_, UsageStore>,
+) -> Result<(), String> {
+    let kind = item.kind.clone();
+    open_result(item, history).await?;
+    if let Err(error) = usage.record(&kind) {
+        tracing::warn!(%error, "This item will not count as recently used");
+    }
+    Ok(())
+}
+
+async fn copy_text(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set_text(text))
+            .map_err(|error| format!("Could not copy: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Clipboard task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn copy_to_clipboard(text: String) -> Result<(), String> {
+    copy_text(text).await
+}
+
+async fn open_result(
+    item: ResultItem,
+    history: State<'_, ClipboardHistoryStore>,
 ) -> Result<(), String> {
     match item.kind {
         ResultKind::Application { exec, terminal, .. } => {
@@ -443,11 +562,10 @@ async fn launch_result(
             .spawn()
             .map(reap_when_done)
             .map_err(|error| format!("Could not open file: {error}")),
-        ResultKind::Command { id } => {
-            command_palette::run_command(&id);
-            Ok(())
+        ResultKind::Command { id } => command_palette::run_command(&id).map(reap_when_done),
+        ResultKind::Calculation { value, .. } => {
+            copy_text(calculator::format_result(value)).await
         }
-        ResultKind::Calculation { .. } => Ok(()),
         ResultKind::SystemControl { action } => vela_core::system_control::apply(action)
             .await
             .map_err(|error| error.to_string()),
@@ -480,17 +598,7 @@ async fn launch_result(
             .await
             .map_err(|error| format!("Clipboard task failed: {error}"))?
         }
-        ResultKind::Snippet { content, .. } => {
-            tauri::async_runtime::spawn_blocking(move || {
-                let mut clipboard = Clipboard::new()
-                    .map_err(|error| format!("Could not access system clipboard: {error}"))?;
-                clipboard
-                    .set_text(content)
-                    .map_err(|error| format!("Could not copy snippet: {error}"))
-            })
-            .await
-            .map_err(|error| format!("Clipboard task failed: {error}"))?
-        }
+        ResultKind::Snippet { content, .. } => copy_text(content).await,
     }
 }
 
@@ -685,6 +793,8 @@ fn main() {
         .manage(LauncherIndex {
             applications: RwLock::new(applications),
             commands,
+            files: RwLock::default(),
+            files_read_at: Mutex::default(),
             refreshing: AtomicBool::new(false),
         })
         .setup(move |app| {
@@ -711,6 +821,10 @@ fn main() {
             let snippet_store =
                 SnippetStore::load(snippets_path).map_err(std::io::Error::other)?;
             app.manage(snippet_store);
+            app.manage(UsageStore::load(
+                app.path().app_data_dir()?.join("usage.json"),
+            ));
+            refresh_index(app.handle());
 
             match system_tray::setup(app) {
                 Ok(()) => setup_tray_available.store(true, Ordering::Relaxed),
@@ -758,7 +872,7 @@ fn main() {
         })
         .on_window_event(move |window, event| {
             if let WindowEvent::Focused(true) = event {
-                refresh_applications(window.app_handle());
+                refresh_index(window.app_handle());
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if std::env::var_os("WAYLAND_DISPLAY").is_none()
@@ -775,6 +889,12 @@ fn main() {
             get_hotkey_status,
             clipboard_history_count,
             clear_clipboard_history,
+            clear_recent_items,
+            copy_to_clipboard,
+            desktop::app_icon,
+            desktop::desktop_palette,
+            desktop::get_autostart,
+            desktop::set_autostart,
             list_snippets,
             save_snippet,
             delete_snippet,
