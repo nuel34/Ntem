@@ -20,6 +20,12 @@
   - [x] XDG portal global shortcuts (reduce `/dev/input` permission requirements)
   - Note: `vela-core/src/file_search.rs` (`search_files`) exists but is not yet wired into `search_results` in `vela/src/main.rs`.
 
+## App Index Rules
+- The first desktop entry with a given ID wins, user directory first, even when it only hides the app.
+- `Terminal=true` apps run through `vela-core/src/terminal.rs` (`xdg-terminal-exec` first).
+- The index is refreshed in the background each time the window gains focus.
+- Known problem on Hyprland (Omarchy, 2026-12-28): the portal's `BindShortcuts` fails and `/dev/input` is not readable, so the global shortcut does not work. `Super+Space` is also Omarchy's own menu.
+
 ## Recent Changes (Uncommitted on `fix/linux-keybindings`)
 1. **`vela-hotkey/src/lib.rs` & `vela-hotkey/src/portal.rs`**:
    - Added XDG Desktop Portal `org.freedesktop.portal.GlobalShortcuts` support via `gdbus` (`format_portal_trigger`, `CreateSession`, `BindShortcuts`, `monitor` `Activated`), with automatic fallback to `evdev`.

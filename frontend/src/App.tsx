@@ -9,7 +9,7 @@ import {
 } from "./settings";
 
 type ResultKind =
-  | { Application: { exec: string; icon: string | null } }
+  | { Application: { exec: string; icon: string | null; terminal: boolean } }
   | { File: { path: string } }
   | { Command: { id: string } }
   | { Calculation: { expression: string; value: number } }

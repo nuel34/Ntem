@@ -6,6 +6,7 @@ pub mod command_palette;
 pub mod file_search;
 pub mod snippets;
 pub mod system_control;
+pub mod terminal;
 
 /// A single result item shown in the launcher.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -20,7 +21,12 @@ pub struct ResultItem {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum ResultKind {
-    Application { exec: String, icon: Option<String> },
+    Application {
+        exec: String,
+        icon: Option<String>,
+        /// Whether the app has to run inside a terminal emulator.
+        terminal: bool,
+    },
     File { path: std::path::PathBuf },
     Command { id: String },
     Calculation { expression: String, value: f64 },

@@ -2,16 +2,27 @@
 
 use crate::{ResultItem, ResultKind};
 use freedesktop_entry_parser::parse_entry;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use walkdir::WalkDir;
 use xdg::BaseDirectories;
 
 /// Scans all XDG application directories and returns a list of app result items.
 pub fn index_applications() -> Vec<ResultItem> {
     let xdg = BaseDirectories::new().expect("failed to init XDG base dirs");
-    let mut apps = Vec::new();
-
     let mut data_dirs = xdg.get_data_dirs();
     data_dirs.insert(0, xdg.get_data_home());
+    index_data_dirs(&data_dirs)
+}
+
+/// Scans `data_dirs` in order of priority. An entry in an earlier directory
+/// replaces one with the same desktop file ID in a later directory, even when
+/// it only hides the app.
+fn index_data_dirs(data_dirs: &[PathBuf]) -> Vec<ResultItem> {
+    let mut seen_ids = HashSet::new();
+    let mut apps = Vec::new();
 
     for dir in data_dirs {
         let app_dir = dir.join("applications");
@@ -22,45 +33,131 @@ pub fn index_applications() -> Vec<ResultItem> {
             .follow_links(true)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map(|x| x == "desktop").unwrap_or(false))
+            .filter(|e| e.path().extension().is_some_and(|x| x == "desktop"))
         {
-            if let Ok(parsed) = parse_entry(entry.path()) {
-                let Some(section) = parsed.section("Desktop Entry") else {
-                    continue;
-                };
-                let name = section
-                    .attr("Name")
-                    .first()
-                    .map(String::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let exec = section
-                    .attr("Exec")
-                    .first()
-                    .map(String::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let icon = section
-                    .attr("Icon")
-                    .first()
-                    .map(String::as_str)
-                    .map(str::to_string);
-                let no_display = section
-                    .attr("NoDisplay")
-                    .first()
-                    .map(|s| s == "true")
-                    .unwrap_or(false);
-                if no_display || name.is_empty() {
-                    continue;
-                }
-                apps.push(ResultItem {
-                    title: name,
-                    subtitle: None,
-                    kind: ResultKind::Application { exec, icon },
-                });
+            if seen_ids.insert(desktop_file_id(&app_dir, entry.path())) {
+                apps.extend(read_application(entry.path()));
             }
         }
     }
 
     apps
+}
+
+/// The path below `applications/` with `/` replaced by `-`, as the Desktop
+/// Entry specification defines it.
+fn desktop_file_id(app_dir: &Path, path: &Path) -> String {
+    path.strip_prefix(app_dir)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('/', "-")
+}
+
+fn read_application(path: &Path) -> Option<ResultItem> {
+    let parsed = parse_entry(path).ok()?;
+    let section = parsed.section("Desktop Entry")?;
+    let text = |key: &str| {
+        section
+            .attr(key)
+            .first()
+            .map(|value| value.to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let flag = |key: &str| text(key).is_some_and(|value| value == "true");
+
+    if flag("NoDisplay") || flag("Hidden") {
+        return None;
+    }
+    Some(ResultItem {
+        title: text("Name")?,
+        subtitle: None,
+        kind: ResultKind::Application {
+            exec: text("Exec")?,
+            icon: text("Icon"),
+            terminal: flag("Terminal"),
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct TempDirs(PathBuf);
+
+    impl TempDirs {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("vela-index-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            Self(root)
+        }
+
+        fn write(&self, file: &str, body: &str) {
+            let path = self.0.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("[Desktop Entry]\nType=Application\n{body}\n")).unwrap();
+        }
+
+        fn index(&self) -> Vec<ResultItem> {
+            index_data_dirs(&[self.0.join("user"), self.0.join("system")])
+        }
+    }
+
+    impl Drop for TempDirs {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn user_entry_replaces_the_system_entry_with_the_same_id() {
+        let dirs = TempDirs::new("override");
+        dirs.write("user/applications/foot.desktop", "Name=Foot\nExec=my-foot");
+        dirs.write("system/applications/foot.desktop", "Name=Foot\nExec=foot");
+
+        let apps = dirs.index();
+        assert_eq!(apps.len(), 1);
+        assert!(
+            matches!(&apps[0].kind, ResultKind::Application { exec, .. } if exec == "my-foot")
+        );
+    }
+
+    #[test]
+    fn hiding_an_app_in_the_user_directory_hides_the_system_entry() {
+        let dirs = TempDirs::new("hidden");
+        dirs.write("user/applications/a.desktop", "Name=A\nExec=a\nNoDisplay=true");
+        dirs.write("user/applications/b.desktop", "Hidden=true");
+        dirs.write("system/applications/a.desktop", "Name=A\nExec=a");
+        dirs.write("system/applications/b.desktop", "Name=B\nExec=b");
+
+        assert!(dirs.index().is_empty());
+    }
+
+    #[test]
+    fn ids_include_subdirectories() {
+        let dirs = TempDirs::new("subdir");
+        dirs.write("user/applications/kde-app.desktop", "Name=Mine\nExec=mine");
+        dirs.write("system/applications/kde/app.desktop", "Name=App\nExec=app");
+        dirs.write("system/applications/app.desktop", "Name=Other\nExec=other");
+
+        let mut titles: Vec<_> = dirs.index().into_iter().map(|app| app.title).collect();
+        titles.sort();
+        assert_eq!(titles, ["Mine", "Other"]);
+    }
+
+    #[test]
+    fn records_which_apps_need_a_terminal() {
+        let dirs = TempDirs::new("terminal");
+        dirs.write("system/applications/btop.desktop", "Name=btop\nExec=btop\nTerminal=true");
+        dirs.write("system/applications/gui.desktop", "Name=Gui\nExec=gui");
+
+        for app in dirs.index() {
+            let ResultKind::Application { terminal, .. } = app.kind else {
+                panic!("expected an application");
+            };
+            assert_eq!(terminal, app.title == "btop");
+        }
+    }
 }
