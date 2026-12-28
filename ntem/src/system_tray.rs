@@ -5,7 +5,7 @@ use tauri::{
 };
 
 pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Vela", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show Ntem", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
     let icon = tauri::image::Image::new_owned(
@@ -62,6 +62,6 @@ pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        let _ = app.emit("vela://focus-search", ());
+        let _ = app.emit("ntem://focus-search", ());
     }
 }

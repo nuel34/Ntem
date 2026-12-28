@@ -99,7 +99,7 @@ mod tests {
     impl TempDirs {
         fn new(name: &str) -> Self {
             let root =
-                std::env::temp_dir().join(format!("vela-index-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("ntem-index-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             Self(root)
         }

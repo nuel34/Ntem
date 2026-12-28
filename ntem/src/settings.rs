@@ -5,8 +5,8 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
-use vela_core::web_search::{self, WebShortcut};
-use vela_hotkey::HotkeyBinding;
+use ntem_core::web_search::{self, WebShortcut};
+use ntem_hotkey::HotkeyBinding;
 
 const SETTINGS_VERSION: u32 = 1;
 
@@ -347,13 +347,13 @@ mod tests {
         path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
     };
-    use vela_hotkey::HotkeyBinding;
+    use ntem_hotkey::HotkeyBinding;
 
     static NEXT_TEST_PATH: AtomicU64 = AtomicU64::new(0);
 
     fn test_path() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "vela-settings-{}-{}",
+            "ntem-settings-{}-{}",
             std::process::id(),
             NEXT_TEST_PATH.fetch_add(1, Ordering::Relaxed)
         ))

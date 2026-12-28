@@ -207,7 +207,7 @@ function SnippetsPage({ onError }: { onError: (message: string) => void }) {
     return (
       <div className="blank">
         <p>
-          Save text you use often, such as a signature or an address. Type its keyword in Vela
+          Save text you use often, such as a signature or an address. Type its keyword in Ntem
           and press Enter to copy it.
         </p>
         <button className="button primary" onClick={add} type="button">
@@ -436,7 +436,7 @@ function ExtensionsPage({ onError }: { onError: (message: string) => void }) {
 const KEYS: Array<[string, string]> = [
   ["Move through the results", "↑ ↓"],
   ["Open or copy the selected result", "Enter"],
-  ["Clear the search, then hide Vela", "Esc"],
+  ["Clear the search, then hide Ntem", "Esc"],
   ["Open settings", "Ctrl ,"],
 ];
 const COMMANDS: Array<[string, string]> = [

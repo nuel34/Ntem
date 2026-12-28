@@ -3,12 +3,12 @@
 use crate::{ResultItem, ResultKind};
 use std::process::{Child, Command};
 
-/// Returns the built-in commands. The interface carries out the `vela.` ones.
+/// Returns the built-in commands. The interface carries out the `ntem.` ones.
 pub fn builtin_commands() -> Vec<ResultItem> {
     [
-        ("vela.clipboard", "Clipboard history", "Find something you copied"),
-        ("vela.snippets", "Snippets", "Copy saved text"),
-        ("vela.settings", "Vela settings", "Shortcut, theme, clipboard and snippets"),
+        ("ntem.clipboard", "Clipboard history", "Find something you copied"),
+        ("ntem.snippets", "Snippets", "Copy saved text"),
+        ("ntem.settings", "Ntem settings", "Shortcut, theme, clipboard and snippets"),
         ("system.lock", "Lock screen", "Lock this session"),
         ("system.sleep", "Sleep", "Suspend the computer"),
         ("system.reboot", "Restart", "Reboot the computer"),
@@ -26,8 +26,8 @@ pub fn builtin_commands() -> Vec<ResultItem> {
 /// Other words that find a command, such as the names it had before.
 pub fn command_keywords(id: &str) -> &'static [&'static str] {
     match id {
-        "vela.settings" => &["preferences", "options"],
-        "vela.clipboard" => &["paste", "copied"],
+        "ntem.settings" => &["preferences", "options"],
+        "ntem.clipboard" => &["paste", "copied"],
         "system.sleep" => &["suspend"],
         "system.reboot" => &["reboot"],
         "system.shutdown" => &["shutdown", "power off"],

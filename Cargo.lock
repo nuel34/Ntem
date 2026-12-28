@@ -2063,6 +2063,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "ntem"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "fuzzy-matcher",
+ "ntem-core",
+ "ntem-hotkey",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ntem-core"
+version = "0.1.0"
+dependencies = [
+ "freedesktop_entry_parser",
+ "fuzzy-matcher",
+ "serde",
+ "serde_json",
+ "tokio",
+ "walkdir",
+ "xdg",
+]
+
+[[package]]
+name = "ntem-hotkey"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4110,46 +4150,6 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
-
-[[package]]
-name = "vela"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "base64 0.22.1",
- "fuzzy-matcher",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "vela-core",
- "vela-hotkey",
-]
-
-[[package]]
-name = "vela-core"
-version = "0.1.0"
-dependencies = [
- "freedesktop_entry_parser",
- "fuzzy-matcher",
- "serde",
- "serde_json",
- "tokio",
- "walkdir",
- "xdg",
-]
-
-[[package]]
-name = "vela-hotkey"
-version = "0.1.0"
-dependencies = [
- "libc",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "version-compare"

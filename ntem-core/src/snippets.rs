@@ -218,7 +218,7 @@ mod tests {
 
     fn test_path() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "vela-snippets-{}-{}",
+            "ntem-snippets-{}-{}",
             std::process::id(),
             NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed)
         ))

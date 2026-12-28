@@ -1,4 +1,4 @@
-//! Fits Vela into the desktop: app icons, theme colours, and starting at login.
+//! Fits Ntem into the desktop: app icons, theme colours, and starting at login.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
@@ -6,9 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const AUTOSTART_FILE: &str = "com.vela.launcher.desktop";
+const AUTOSTART_FILE: &str = "com.ntem.launcher.desktop";
+/// What the app was called until December 2026.
+const OLD_ID: &str = "com.vela.launcher";
+const NEW_ID: &str = "com.ntem.launcher";
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
-/// Sharp at the size Vela draws, without loading needlessly large pictures.
+/// Sharp at the size Ntem draws, without loading needlessly large pictures.
 const ICON_SIZES: [&str; 13] = [
     "scalable", "64x64", "64", "72x72", "96x96", "128x128", "128", "256x256", "48x48", "48",
     "512x512", "32x32", "32",
@@ -94,7 +97,7 @@ pub struct Palette {
 }
 
 /// The colours of the current Omarchy theme. Other desktops have none, and
-/// Vela then follows their light or dark preference.
+/// Ntem then follows their light or dark preference.
 #[tauri::command(async)]
 pub fn desktop_palette() -> Option<Palette> {
     let theme = xdg_dir("XDG_STATE_HOME", ".local/state").join("omarchy/current/theme/colors.toml");
@@ -157,15 +160,65 @@ fn write_autostart(path: &Path, program: &Path, enabled: bool) -> std::io::Resul
     fs::write(
         path,
         format!(
-            "[Desktop Entry]\nType=Application\nName=Vela\nComment=Start the Vela launcher in the background\nExec=\"{}\" --background\nTerminal=false\n",
+            "[Desktop Entry]\nType=Application\nName=Ntem\nComment=Start the Ntem launcher in the background\nExec=\"{}\" --background\nTerminal=false\n",
             program.display()
         ),
     )
 }
 
+/// Carries settings and history over from when the app was called Vela.
+pub fn move_from_old_name() {
+    let folders = [
+        xdg_dir("XDG_CONFIG_HOME", ".config"),
+        xdg_dir("XDG_DATA_HOME", ".local/share"),
+    ];
+    for folder in &folders {
+        if let Err(error) = move_folder(folder) {
+            tracing::error!(%error, folder = %folder.display(), "Could not move data from Vela");
+        }
+    }
+    let old_autostart = autostart_path().with_file_name(format!("{OLD_ID}.desktop"));
+    if old_autostart.is_file() {
+        match set_autostart(true).map(|()| fs::remove_file(&old_autostart)) {
+            Ok(Ok(())) => {}
+            result => tracing::error!(?result, "Could not move starting at login from Vela"),
+        }
+    }
+}
+
+/// Never replaces data that already has the new name.
+fn move_folder(parent: &Path) -> std::io::Result<()> {
+    let (old, new) = (parent.join(OLD_ID), parent.join(NEW_ID));
+    if old.is_dir() && !new.exists() {
+        fs::rename(old, new)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_moves_to_the_new_name_once() {
+        let root = std::env::temp_dir().join(format!("ntem-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let write = |id: &str, text: &str| {
+            fs::create_dir_all(root.join(id)).unwrap();
+            fs::write(root.join(id).join("settings.json"), text).unwrap();
+        };
+        let read = || fs::read_to_string(root.join(NEW_ID).join("settings.json")).unwrap();
+        move_folder(&root).unwrap();
+        assert!(!root.exists());
+        write(OLD_ID, "first");
+        move_folder(&root).unwrap();
+        assert_eq!(read(), "first");
+        assert!(!root.join(OLD_ID).exists());
+        write(OLD_ID, "later");
+        move_folder(&root).unwrap();
+        assert_eq!(read(), "first");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn reads_a_theme_and_rejects_anything_that_is_not_a_colour() {
@@ -186,7 +239,7 @@ mod tests {
 
     #[test]
     fn finds_icons_and_turns_autostart_on_and_off() {
-        let root = std::env::temp_dir().join(format!("vela-desktop-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("ntem-desktop-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let icon = root.join("icons/hicolor/48x48/apps/org.example.App.png");
         fs::create_dir_all(icon.parent().unwrap()).unwrap();
@@ -197,10 +250,10 @@ mod tests {
         assert_eq!(find_icon("../../secret", &dirs), None);
         assert_eq!(find_icon("missing", &dirs), None);
 
-        let entry = root.join("autostart/vela.desktop");
-        write_autostart(&entry, Path::new("/opt/my apps/vela"), true).unwrap();
+        let entry = root.join("autostart/ntem.desktop");
+        write_autostart(&entry, Path::new("/opt/my apps/ntem"), true).unwrap();
         let text = fs::read_to_string(&entry).unwrap();
-        assert!(text.contains("Exec=\"/opt/my apps/vela\" --background"));
+        assert!(text.contains("Exec=\"/opt/my apps/ntem\" --background"));
         write_autostart(&entry, Path::new("/x"), false).unwrap();
         write_autostart(&entry, Path::new("/x"), false).unwrap();
         assert!(!entry.exists());

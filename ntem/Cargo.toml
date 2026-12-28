@@ -1,11 +1,11 @@
 [package]
-name = "vela"
+name = "ntem"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-vela-core = { path = "../vela-core" }
-vela-hotkey = { path = "../vela-hotkey" }
+ntem-core = { path = "../ntem-core" }
+ntem-hotkey = { path = "../ntem-hotkey" }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

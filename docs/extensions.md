@@ -1,16 +1,16 @@
-# Writing a Vela extension
+# Writing a Ntem extension
 
 An extension is a folder with a small settings file and a program in any language.
-Vela runs the program when you type the extension's keyword, and lists what it returns.
+Ntem runs the program when you type the extension's keyword, and lists what it returns.
 
 Try the example:
 
 ```bash
-mkdir -p ~/.config/com.vela.launcher/extensions
-cp -r examples/extensions/text-tools ~/.config/com.vela.launcher/extensions/
+mkdir -p ~/.config/com.ntem.launcher/extensions
+cp -r examples/extensions/text-tools ~/.config/com.ntem.launcher/extensions/
 ```
 
-Close and open Vela, then type `text hello world`.
+Close and open Ntem, then type `text hello world`.
 
 ## `extension.json`
 
@@ -31,7 +31,7 @@ Close and open Vela, then type `text hello world`.
 
 ## Search
 
-Vela adds `search` and the text after the keyword, for example
+Ntem adds `search` and the text after the keyword, for example
 `python3 text_tools.py search "hello world"`. The program prints a JSON list:
 
 ```json

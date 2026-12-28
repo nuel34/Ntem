@@ -1,4 +1,4 @@
-//! Vela's Rust host: Linux integration, search, and commands for the TypeScript UI.
+//! Ntem's Rust host: Linux integration, search, and commands for the TypeScript UI.
 
 mod clipboard_history;
 mod desktop;
@@ -23,7 +23,7 @@ use std::{
 };
 use tauri::{Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
-use vela_core::{
+use ntem_core::{
     app_index::index_applications,
     calculator, command_palette,
     command_palette::builtin_commands,
@@ -55,7 +55,7 @@ struct LauncherIndex {
 }
 
 /// Looks for new and removed apps and files in the background, so they show up
-/// without restarting Vela.
+/// without restarting Ntem.
 fn refresh_index(app: &tauri::AppHandle) {
     let app = app.clone();
     if app
@@ -142,7 +142,7 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-struct HotkeyStatusHandle(Arc<RwLock<vela_hotkey::HotkeyListenerStatus>>);
+struct HotkeyStatusHandle(Arc<RwLock<ntem_hotkey::HotkeyListenerStatus>>);
 
 #[tauri::command]
 fn get_hotkey_status(status: State<'_, HotkeyStatusHandle>) -> Result<String, String> {
@@ -151,11 +151,11 @@ fn get_hotkey_status(status: State<'_, HotkeyStatusHandle>) -> Result<String, St
         .read()
         .map_err(|_| "Hotkey status lock was poisoned".to_string())?;
     let label = match *guard {
-        vela_hotkey::HotkeyListenerStatus::Initializing => "initializing",
-        vela_hotkey::HotkeyListenerStatus::PortalActive => "portal_active",
-        vela_hotkey::HotkeyListenerStatus::Active => "active",
-        vela_hotkey::HotkeyListenerStatus::PermissionDenied => "permission_denied",
-        vela_hotkey::HotkeyListenerStatus::NoDevices => "no_devices",
+        ntem_hotkey::HotkeyListenerStatus::Initializing => "initializing",
+        ntem_hotkey::HotkeyListenerStatus::PortalActive => "portal_active",
+        ntem_hotkey::HotkeyListenerStatus::Active => "active",
+        ntem_hotkey::HotkeyListenerStatus::PermissionDenied => "permission_denied",
+        ntem_hotkey::HotkeyListenerStatus::NoDevices => "no_devices",
     };
     Ok(label.to_string())
 }
@@ -236,14 +236,14 @@ fn snippet_to_result(snippet: Snippet) -> ResultItem {
 }
 
 /// What the launcher shows before anything is typed: recently used items,
-/// then Vela's own commands.
+/// then Ntem's own commands.
 fn home_results(index: &LauncherIndex, usage: &UsageStore) -> Result<Vec<ResultItem>, String> {
     let applications = index
         .applications
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
     let is_own = |item: &&ResultItem| {
-        matches!(&item.kind, ResultKind::Command { id } if id.starts_with("vela."))
+        matches!(&item.kind, ResultKind::Command { id } if id.starts_with("ntem."))
     };
     // Power commands are left out, so Enter on an empty search never reaches them.
     let mut recent: Vec<_> = applications
@@ -323,8 +323,8 @@ fn search_results(
             return find_files(&index, filter, 30);
         }
     }
-    if let Some(action) = vela_core::system_control::parse_query(query) {
-        return Ok(vec![vela_core::system_control::result_item(action)]);
+    if let Some(action) = ntem_core::system_control::parse_query(query) {
+        return Ok(vec![ntem_core::system_control::result_item(action)]);
     }
     let extensions = index
         .extensions
@@ -594,7 +594,7 @@ fn parse_desktop_exec(exec: &str) -> Vec<String> {
 }
 
 /// Waits for a launched program in the background. Without this, every closed
-/// app stays in the process list as a zombie until Vela exits.
+/// app stays in the process list as a zombie until Ntem exits.
 fn reap_when_done(mut child: Child) {
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -632,7 +632,7 @@ fn open_address(target: &str) -> Result<(), String> {
     if web_search::is_web_address(target) || target.starts_with('/') {
         open_with_desktop(target)
     } else {
-        Err(format!("Vela can't open \"{target}\""))
+        Err(format!("Ntem can't open \"{target}\""))
     }
 }
 
@@ -696,7 +696,7 @@ async fn open_result(
         ResultKind::Calculation { value, .. } => {
             copy_text(calculator::format_result(value)).await
         }
-        ResultKind::SystemControl { action } => vela_core::system_control::apply(action)
+        ResultKind::SystemControl { action } => ntem_core::system_control::apply(action)
             .await
             .map_err(|error| error.to_string()),
         ResultKind::ClipboardHistory { id, .. } => {
@@ -734,7 +734,7 @@ async fn open_result(
 
 fn start_clipboard_watcher(app_handle: tauri::AppHandle) -> Result<(), String> {
     std::thread::Builder::new()
-        .name("vela-clipboard-history".to_string())
+        .name("ntem-clipboard-history".to_string())
         .spawn(move || {
             let mut clipboard = None;
             let mut previous_content = None;
@@ -894,8 +894,8 @@ fn main() {
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
             _ => {
-                eprintln!("Usage: vela [--toggle | --background]");
-                eprintln!("  --toggle      show or hide the launcher, starting Vela if needed");
+                eprintln!("Usage: ntem [--toggle | --background]");
+                eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");
                 eprintln!("  --background  start without showing the launcher");
                 std::process::exit(if argument == "--help" { 0 } else { 2 });
             }
@@ -912,6 +912,7 @@ fn main() {
         }
     }
 
+    desktop::move_from_old_name();
     let applications = index_applications();
     let commands = builtin_commands();
     let tray_available = Arc::new(AtomicBool::new(false));
@@ -963,19 +964,19 @@ fn main() {
                 Err(error) => {
                     tracing::warn!(
                         %error,
-                        "System tray unavailable; closing the launcher will exit Vela"
+                        "System tray unavailable; closing the launcher will exit Ntem"
                     );
                 }
             }
 
             let app_handle = app.handle().clone();
             let (mut hotkey_events, hotkey_status) = tauri::async_runtime::block_on(async {
-                vela_hotkey::spawn_listener_with_status(hotkey_binding)
+                ntem_hotkey::spawn_listener_with_status(hotkey_binding)
             });
             app.manage(HotkeyStatusHandle(hotkey_status));
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = hotkey_events.recv().await {
-                    if matches!(event, vela_hotkey::HotkeyEvent::Launch) {
+                    if matches!(event, ntem_hotkey::HotkeyEvent::Launch) {
                         system_tray::toggle_window(&app_handle);
                     }
                 }
@@ -991,7 +992,7 @@ fn main() {
                     });
                 });
                 if let Err(error) = result {
-                    tracing::warn!(%error, "`vela --toggle` will not reach this copy of Vela");
+                    tracing::warn!(%error, "`ntem --toggle` will not reach this copy of Ntem");
                 }
             }
 
@@ -1036,5 +1037,5 @@ fn main() {
             launch_result
         ])
         .run(tauri::generate_context!())
-        .expect("failed to run Vela");
+        .expect("failed to run Ntem");
 }

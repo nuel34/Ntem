@@ -16,7 +16,7 @@ import type { AppSettings } from "./settings";
 function Welcome(props: SettingsProps & { error: string; onDone: () => void }) {
   return (
     <div className="welcome">
-      <h1>Welcome to Vela</h1>
+      <h1>Welcome to Ntem</h1>
       <p>Open apps, find files and get back what you copied, all from the keyboard.</p>
       {props.error && (
         <p className="error" role="alert">
@@ -32,7 +32,7 @@ function Welcome(props: SettingsProps & { error: string; onDone: () => void }) {
       </div>
       <div className="actions">
         <button className="button primary" onClick={props.onDone} type="button">
-          Start using Vela
+          Start using Ntem
         </button>
       </div>
     </div>
@@ -64,7 +64,7 @@ export default function App() {
 
   useEffect(() => {
     api.settings().then(setSettings, (reason: unknown) => setError(String(reason)));
-    // Read again each time Vela is shown, as the desktop theme may have changed.
+    // Read again each time Ntem is shown, as the desktop theme may have changed.
     const readPalette = () => void api.palette().then(setPalette, () => setPalette(null));
     readPalette();
     window.addEventListener("focus", readPalette);

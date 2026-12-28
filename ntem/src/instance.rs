@@ -1,6 +1,6 @@
-//! Keeps Vela to one running copy, and lets a second `vela` control the first.
+//! Keeps Ntem to one running copy, and lets a second `ntem` control the first.
 //!
-//! Desktops can bind any shortcut to `vela --toggle`, which needs neither the
+//! Desktops can bind any shortcut to `ntem --toggle`, which needs neither the
 //! shortcuts portal nor access to `/dev/input`.
 
 use std::{
@@ -35,7 +35,7 @@ impl Request {
 
 /// The per-user runtime directory is only accessible to its owner.
 pub fn socket_path() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("vela.sock"))
+    std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("ntem.sock"))
 }
 
 /// Passes `request` to the running copy. Returns `false` if there is none.
@@ -51,7 +51,7 @@ pub fn listen(path: &Path, handle: impl Fn(Request) + Send + 'static) -> std::io
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::thread::Builder::new()
-        .name("vela-instance".to_string())
+        .name("ntem-instance".to_string())
         .spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let mut byte = [0];
@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn requests_reach_the_running_copy_and_replace_a_stale_socket() {
-        let path = std::env::temp_dir().join(format!("vela-test-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("ntem-test-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         assert!(!send(&path, Request::Toggle));
 
