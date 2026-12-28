@@ -4,6 +4,8 @@ use std::{
     collections::HashSet,
     fs,
     hash::{Hash, Hasher},
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -74,8 +76,12 @@ pub struct ClipboardHistoryStore {
 impl ClipboardHistoryStore {
     pub fn load(path: PathBuf) -> Result<Self, String> {
         let entries = match fs::read(&path) {
-            Ok(data) => serde_json::from_slice(&data)
-                .map_err(|error| format!("Could not parse {}: {error}", path.display()))?,
+            Ok(data) => {
+                // Earlier versions let other users of the computer read this.
+                make_private(&path);
+                serde_json::from_slice(&data)
+                    .map_err(|error| format!("Could not parse {}: {error}", path.display()))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => {
                 return Err(format!("Could not read {}: {error}", path.display()));
@@ -255,6 +261,20 @@ impl ClipboardHistoryStore {
         Ok((*width, *height, bytes))
     }
 
+    pub fn remove(&self, id: u64) -> Result<(), String> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "Clipboard history lock was poisoned".to_string())?;
+        let previous_entries = entries.clone();
+        entries.retain(|entry| entry.id != id);
+        if let Err(error) = self.persist(&entries) {
+            *entries = previous_entries;
+            return Err(error);
+        }
+        self.remove_unreferenced_images(&previous_entries, &entries)
+    }
+
     pub fn clear(&self) -> Result<(), String> {
         let mut entries = self
             .entries
@@ -336,6 +356,18 @@ fn enforce_limit(entries: &mut Vec<ClipboardEntry>, max_items: Option<usize>) {
     }
 }
 
+fn make_private(path: &Path) {
+    let images = path.with_file_name("clipboard-images");
+    for (path, mode) in [(path, 0o600), (images.as_path(), 0o700)] {
+        if path.exists() {
+            if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
+                tracing::warn!(%error, path = %path.display(), "Could not make this private");
+            }
+        }
+    }
+}
+
+/// Writes a file that only this user can read.
 fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let parent = path
         .parent()
@@ -344,7 +376,17 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
         .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
 
     let temporary_path = path.with_extension("tmp");
-    fs::write(&temporary_path, data)
+    let write = || {
+        // A leftover file would keep its old permissions.
+        let _ = fs::remove_file(&temporary_path);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary_path)?
+            .write_all(data)
+    };
+    write()
         .map_err(|error| format!("Could not write {}: {error}", temporary_path.display()))?;
     if let Err(error) = fs::rename(&temporary_path, path) {
         let _ = fs::remove_file(&temporary_path);
@@ -542,5 +584,31 @@ mod tests {
             .is_empty());
         assert!(!path.exists());
         fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn removes_one_item_and_keeps_the_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("ntem-private-{}", std::process::id()));
+        let path = folder.join("history.json");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&path, "[]").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let mode = || fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+
+        let store = ClipboardHistoryStore::load(path.clone()).unwrap();
+        assert_eq!(mode(), 0o600);
+        let settings = ClipboardHistorySettings::default();
+        store.record_text("one".into(), &settings).unwrap();
+        store.record_text("two".into(), &settings).unwrap();
+        assert_eq!(mode(), 0o600);
+
+        let id = store.list(&settings).unwrap()[0].id;
+        store.remove(id).unwrap();
+        let left = ClipboardHistoryStore::load(path.clone()).unwrap();
+        let left = left.list(&settings).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].content, ClipboardContent::Text { text: "one".into() });
+        fs::remove_dir_all(folder).unwrap();
     }
 }

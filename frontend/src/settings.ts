@@ -21,6 +21,8 @@ export type AppSettings = {
   searchFiles: boolean;
   layout: Layout;
   webShortcuts: WebShortcut[];
+  /** The commands of apps that always come first, in order. */
+  pinnedApps: string[];
 };
 
 const supportedKeys = new Set([

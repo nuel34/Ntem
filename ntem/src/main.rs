@@ -3,6 +3,7 @@
 mod clipboard_history;
 mod desktop;
 mod instance;
+mod secret_clipboard;
 mod settings;
 mod system_tray;
 
@@ -16,7 +17,7 @@ use std::{
     path::PathBuf,
     process::{Child, Command as ProcessCommand, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
     },
     time::{Duration, Instant},
@@ -28,7 +29,7 @@ use ntem_core::{
     calculator, command_palette,
     command_palette::builtin_commands,
     extensions::{self, ExtensionAction},
-    file_search::{index_files, search_files, FileEntry},
+    file_search::{self, index_files, ContentMatches, FileEntry},
     rank::Ranker,
     snippets::{Snippet, SnippetStore},
     terminal,
@@ -43,12 +44,15 @@ const EXTENSION_TIMEOUT: Duration = Duration::from_secs(3);
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
 /// How long the list of files may be out of date before it is read again.
 const FILES_MAX_AGE: Duration = Duration::from_secs(120);
+const CONTENT_SEARCH_TIME: Duration = Duration::from_secs(3);
 
 struct LauncherIndex {
     applications: RwLock<Vec<ResultItem>>,
     commands: Vec<ResultItem>,
     files: RwLock<Vec<FileEntry>>,
     files_read_at: Mutex<Option<Instant>>,
+    /// Goes up with every file search, so that older ones stop reading.
+    file_searches: AtomicUsize,
     extensions: RwLock<extensions::Loaded>,
     latest_query: Mutex<String>,
     refreshing: AtomicBool,
@@ -189,6 +193,33 @@ fn clipboard_history_count(
 }
 
 #[tauri::command]
+fn delete_clipboard_item(id: u64, history: State<'_, ClipboardHistoryStore>) -> Result<(), String> {
+    history.remove(id)
+}
+
+/// Shows a file in the file manager with the file selected, or at least opens
+/// the folder it is in.
+#[tauri::command(async)]
+fn show_in_folder(path: PathBuf) -> Result<(), String> {
+    let address = format!("file://{}", web_search::encode_path(&path));
+    let shown = ProcessCommand::new("gdbus")
+        .args(["call", "--session", "--timeout", "5"])
+        .args(["--dest", "org.freedesktop.FileManager1"])
+        .args(["--object-path", "/org/freedesktop/FileManager1"])
+        .args(["--method", "org.freedesktop.FileManager1.ShowItems"])
+        .arg(format!("['{address}']"))
+        .arg("")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    match path.parent() {
+        Some(folder) if !shown => open_with_desktop(folder),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
 fn clear_clipboard_history(history: State<'_, ClipboardHistoryStore>) -> Result<(), String> {
     history.clear()
 }
@@ -235,9 +266,13 @@ fn snippet_to_result(snippet: Snippet) -> ResultItem {
     }
 }
 
-/// What the launcher shows before anything is typed: recently used items,
-/// then Ntem's own commands.
-fn home_results(index: &LauncherIndex, usage: &UsageStore) -> Result<Vec<ResultItem>, String> {
+/// What the launcher shows before anything is typed: pinned apps, recently
+/// used ones, then Ntem's own commands.
+fn home_results(
+    index: &LauncherIndex,
+    usage: &UsageStore,
+    pinned: &[String],
+) -> Result<Vec<ResultItem>, String> {
     let applications = index
         .applications
         .read()
@@ -246,16 +281,26 @@ fn home_results(index: &LauncherIndex, usage: &UsageStore) -> Result<Vec<ResultI
         matches!(&item.kind, ResultKind::Command { id } if id.starts_with("ntem."))
     };
     // Power commands are left out, so Enter on an empty search never reaches them.
+    let pin_of = |item: &ResultItem| match &item.kind {
+        ResultKind::Application { exec, .. } => pinned.iter().position(|pin| pin == exec),
+        _ => None,
+    };
+    let mut pinned_apps: Vec<_> = applications
+        .iter()
+        .filter_map(|item| Some((pin_of(item)?, item)))
+        .collect();
+    pinned_apps.sort_by_key(|(position, _)| *position);
     let mut recent: Vec<_> = applications
         .iter()
+        .filter(|item| pin_of(item).is_none())
         .map(|item| (usage.score(&item.kind), item))
         .filter(|(score, _)| *score > 0.0)
         .collect();
     recent.sort_by(|left, right| right.0.total_cmp(&left.0));
-    Ok(recent
+    Ok(pinned_apps
         .into_iter()
-        .take(5)
         .map(|(_, item)| item)
+        .chain(recent.into_iter().take(5).map(|(_, item)| item))
         .chain(index.commands.iter().filter(is_own))
         .cloned()
         .collect())
@@ -270,16 +315,88 @@ fn after_prefix<'a>(query: &'a str, words: &[&str]) -> Option<&'a str> {
         .then(|| rest.trim())
 }
 
-fn find_files(index: &LauncherIndex, query: &str, limit: usize) -> Result<Vec<ResultItem>, String> {
+/// Files that match, or the ones used and changed lately for an empty query.
+fn find_files(
+    index: &LauncherIndex,
+    usage: &UsageStore,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<ResultItem>, String> {
+    let home = home_dir().unwrap_or_default();
+    let used = usage.files();
     let files = index
         .files
         .read()
         .map_err(|_| "File index lock was poisoned".to_string())?;
-    Ok(search_files(
+    if !query.is_empty() {
+        return Ok(file_search::search_files(&files, query, &home, limit, |path| {
+            used.iter().any(|file| file == path)
+        }));
+    }
+    let mut results: Vec<_> = used
+        .iter()
+        .take(limit / 2)
+        .map(|path| file_search::result(path, path.is_dir(), &home))
+        .collect();
+    let shown = &used[..used.len().min(limit / 2)];
+    results.extend(
+        file_search::recent_files(&files, &home, limit)
+            .into_iter()
+            .filter(|item| {
+                !matches!(&item.kind, ResultKind::File { path, .. } if shown.contains(path))
+            })
+            .take(limit - shown.len()),
+    );
+    Ok(results)
+}
+
+/// Offered where files would be, so that a missing file is not a mystery.
+fn turn_on_file_search() -> ResultItem {
+    ResultItem {
+        title: "Turn on file search".to_string(),
+        subtitle: Some("It is off, so files are not shown".to_string()),
+        kind: ResultKind::Command {
+            id: "ntem.files-on".to_string(),
+        },
+    }
+}
+
+#[tauri::command(async)]
+fn search_files(
+    query: String,
+    index: State<'_, LauncherIndex>,
+    settings: State<'_, SettingsStore>,
+    usage: State<'_, UsageStore>,
+) -> Result<Vec<ResultItem>, String> {
+    index.file_searches.fetch_add(1, Ordering::AcqRel);
+    if !settings.get()?.search_files {
+        return Ok(vec![turn_on_file_search()]);
+    }
+    // Just turned on: wait for the list instead of showing nothing.
+    if index.files.read().is_ok_and(|files| files.is_empty()) {
+        refresh_files(&index, true);
+    }
+    find_files(&index, &usage, query.trim(), 30)
+}
+
+#[tauri::command(async)]
+fn search_file_contents(
+    query: String,
+    index: State<'_, LauncherIndex>,
+    settings: State<'_, SettingsStore>,
+) -> Result<ContentMatches, String> {
+    let search = index.file_searches.load(Ordering::Acquire);
+    let files = match index.files.read() {
+        Ok(files) if settings.get()?.search_files => file_search::readable_files(&files),
+        _ => Vec::new(),
+    };
+    Ok(file_search::search_contents(
         &files,
-        query,
+        &query,
         &home_dir().unwrap_or_default(),
-        limit,
+        30,
+        CONTENT_SEARCH_TIME,
+        || index.file_searches.load(Ordering::Acquire) != search,
     ))
 }
 
@@ -293,10 +410,10 @@ fn search_results(
     usage: State<'_, UsageStore>,
 ) -> Result<Vec<ResultItem>, String> {
     let query = query.trim();
-    if query.is_empty() {
-        return home_results(&index, &usage);
-    }
     let settings = settings.get()?;
+    if query.is_empty() {
+        return home_results(&index, &usage, &settings.pinned_apps);
+    }
     if let Ok(mut latest) = index.latest_query.lock() {
         *latest = query.to_string();
     }
@@ -316,12 +433,6 @@ fn search_results(
             .take(20)
             .map(snippet_to_result)
             .collect());
-    }
-    if settings.search_files {
-        if let Some(filter) = after_prefix(query, &["file", "files"]).filter(|rest| !rest.is_empty())
-        {
-            return find_files(&index, filter, 30);
-        }
     }
     if let Some(action) = ntem_core::system_control::parse_query(query) {
         return Ok(vec![ntem_core::system_control::result_item(action)]);
@@ -413,9 +524,6 @@ fn search_results(
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     results.extend(matches.into_iter().take(12).map(|(_, item)| item.clone()));
 
-    if settings.search_files && query.chars().count() >= 2 {
-        results.extend(find_files(&index, query, 8)?);
-    }
     if results.is_empty() {
         results.extend(
             settings
@@ -423,6 +531,15 @@ fn search_results(
                 .first()
                 .map(|shortcut| web_search::result(shortcut, query)),
         );
+    }
+    if query.chars().count() >= 2 {
+        results.push(ResultItem {
+            title: format!("Search files for “{query}”"),
+            subtitle: Some("Names and what is inside".to_string()),
+            kind: ResultKind::Command {
+                id: format!("ntem.files:{query}"),
+            },
+        });
     }
     Ok(results)
 }
@@ -676,7 +793,7 @@ async fn open_result(
                 .map(reap_when_done)
                 .map_err(|error| format!("Could not launch application: {error}"))
         }
-        ResultKind::File { path } => open_with_desktop(path),
+        ResultKind::File { path, .. } => open_with_desktop(path),
         ResultKind::Web { url } => open_address(&url),
         ResultKind::Extension { id, action } => match action {
             ExtensionAction::Copy(text) => copy_text(text).await,
@@ -828,6 +945,9 @@ struct ClipboardPayload {
 }
 
 fn read_clipboard(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
+    if secret_clipboard::is_secret() {
+        return None;
+    }
     if let Ok(paths) = clipboard.get().file_list() {
         if !paths.is_empty() {
             return Some(ClipboardPayload {
@@ -926,6 +1046,7 @@ fn main() {
             commands,
             files: RwLock::default(),
             files_read_at: Mutex::default(),
+            file_searches: AtomicUsize::new(0),
             extensions: RwLock::default(),
             latest_query: Mutex::default(),
             refreshing: AtomicBool::new(false),
@@ -1022,6 +1143,8 @@ fn main() {
             get_hotkey_status,
             clipboard_history_count,
             clear_clipboard_history,
+            delete_clipboard_item,
+            show_in_folder,
             clear_recent_items,
             copy_to_clipboard,
             desktop::app_icon,
@@ -1034,6 +1157,8 @@ fn main() {
             save_snippet,
             delete_snippet,
             search_results,
+            search_files,
+            search_file_contents,
             launch_result
         ])
         .run(tauri::generate_context!())

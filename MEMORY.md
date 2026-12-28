@@ -22,6 +22,7 @@
   - [x] Frecency ranking (`ntem-core/src/usage.rs`, `rank.rs`)
   - [x] XDG portal global shortcuts (reduce `/dev/input` permission requirements)
   - [x] File search (`ntem-core/src/file_search.rs`), kept in memory and read again at most every 2 minutes
+    - It has its own screen (`view` in `Launcher.tsx`); the main search never mixes files in. Names come from memory; contents are read on demand by `search_contents`, never stored, hidden folders never read
 
 ## App Index Rules
 - The first desktop entry with a given ID wins, user directory first, even when it only hides the app.
@@ -31,6 +32,11 @@
 - The window is always 760x480; the slim bar leaves the rest see-through. Do not resize it: Hyprland re-centres a window that changes size, so the search box would jump, and ignores one that asks to shrink.
 - In the slim bar nothing is on show, so Enter must do nothing.
 - A title bar on Omarchy comes from the hyprbars plugin, not Ntem; exempt it with the `hyprbars:no_bar` window rule.
+
+## Clipboard & Packaging Rules
+- `ntem/src/secret_clipboard.rs` skips copies marked by password managers. Never test it on someone's real clipboard; the X11 test has its own server.
+- Files with clipboard contents are readable by their owner only.
+- `packaging/build.sh` and `check-install.sh` run in clean containers (`packages.yml`). The version is in `ntem/Cargo.toml` and `ntem/tauri.conf.json`; a `v` tag publishes a release.
 
 ## Interface Rules
 - `App.tsx` picks the screen; `Launcher.tsx`, `Settings.tsx` and `controls.tsx` (shared settings rows) hold the rest. All host calls go through `api.ts`.

@@ -54,6 +54,24 @@ impl UsageStore {
             .unwrap_or(0.0)
     }
 
+    /// The files opened from Ntem that still exist, most used first.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let Ok(entries) = self.entries.read() else {
+            return Vec::new();
+        };
+        let now = now();
+        let mut files: Vec<_> = entries
+            .iter()
+            .filter_map(|(key, usage)| Some((usage.at(now), key.strip_prefix("file:")?)))
+            .collect();
+        files.sort_by(|left, right| right.0.total_cmp(&left.0));
+        files
+            .into_iter()
+            .map(|(_, path)| PathBuf::from(path))
+            .filter(|path| path.exists())
+            .collect()
+    }
+
     pub fn record(&self, kind: &ResultKind) -> Result<(), String> {
         match key(kind) {
             Some(key) => self.record_at(key, now()),
@@ -98,7 +116,7 @@ fn key(kind: &ResultKind) -> Option<String> {
     match kind {
         ResultKind::Application { exec, .. } => Some(format!("app:{exec}")),
         ResultKind::Command { id } => Some(format!("command:{id}")),
-        ResultKind::File { path } => Some(format!("file:{}", path.display())),
+        ResultKind::File { path, .. } => Some(format!("file:{}", path.display())),
         _ => None,
     }
 }

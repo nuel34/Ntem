@@ -2,7 +2,7 @@
 
 use crate::{ResultItem, ResultKind};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::{collections::HashSet, os::unix::ffi::OsStrExt, path::Path};
 
 /// Words Ntem uses itself, so nothing else may claim them.
 pub const RESERVED_KEYWORDS: [&str; 7] = [
@@ -83,8 +83,19 @@ pub fn result(shortcut: &WebShortcut, query: &str) -> ResultItem {
 }
 
 fn encode(text: &str) -> String {
-    text.bytes()
-        .map(|byte| match byte {
+    encode_bytes(text.as_bytes(), false)
+}
+
+/// A file path as it appears in a `file://` address.
+pub fn encode_path(path: &Path) -> String {
+    encode_bytes(path.as_os_str().as_bytes(), true)
+}
+
+fn encode_bytes(bytes: &[u8], keep_slashes: bool) -> String {
+    bytes
+        .iter()
+        .map(|&byte| match byte {
+            b'/' if keep_slashes => "/".to_string(),
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 char::from(byte).to_string()
             }
@@ -106,6 +117,14 @@ mod tests {
         assert_eq!(
             url,
             "https://www.google.com/search?q=c%2B%2B%20%26%20%C9%9B%25s"
+        );
+    }
+
+    #[test]
+    fn a_path_cannot_break_out_of_its_address() {
+        assert_eq!(
+            encode_path(Path::new("/home/a/it's 1.pdf")),
+            "/home/a/it%27s%201.pdf"
         );
     }
 

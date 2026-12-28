@@ -142,6 +142,7 @@ main:has(.collapsed) {
   flex: 1;
   border-bottom: 0;
 }
+.search-back,
 .search-settings {
   display: grid;
   place-items: center;
@@ -151,6 +152,10 @@ main:has(.collapsed) {
   padding: 0;
   border-radius: 7px;
 }
+.search-back {
+  margin: 0 -7px;
+}
+.search-back:hover,
 .search-settings:hover {
   color: var(--fg);
   background: var(--raised);

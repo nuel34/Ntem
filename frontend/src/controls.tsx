@@ -285,7 +285,7 @@ export function ClipboardSwitch({ settings, onChange }: SettingsProps) {
   const history = settings.clipboardHistory;
   return (
     <Row
-      detail="Saves what you copy on this computer, passwords included."
+      detail="Saves what you copy on this computer. Skips what a password manager marks as secret, but not passwords copied from elsewhere."
       title="Keep clipboard history"
     >
       <Switch

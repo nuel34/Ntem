@@ -1,6 +1,6 @@
 [package]
 name = "ntem"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [dependencies]
@@ -15,6 +15,10 @@ serde_json = { workspace = true }
 fuzzy-matcher = { workspace = true }
 base64 = "0.22"
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+
+# Both are already part of arboard, which cannot tell whether a copy is secret.
+wl-clipboard-rs = "0.9.5"
+x11rb = "0.13"
 
 [features]
 default = ["custom-protocol"]

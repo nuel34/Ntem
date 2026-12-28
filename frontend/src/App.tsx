@@ -126,7 +126,7 @@ export default function App() {
       ) : inSettings ? (
         <Settings {...shared} onClose={closeSettings} settings={settings} />
       ) : (
-        <Launcher compact={settings.layout === "compact"} onOpenSettings={openSettings} />
+        <Launcher onChange={change} onOpenSettings={openSettings} settings={settings} />
       )}
     </main>
   );

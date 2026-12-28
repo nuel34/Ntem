@@ -12,7 +12,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 ## Features
 
 - **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
-- **File search** — finds files and folders in your home folder by name as you type, or with `file report`. Hidden and generated folders are left out. It can be turned off in Settings.
+- **File search** — on a screen of its own: pick “Find files”, type `file report`, or choose “Search files for …” under any search. It looks at names first and then inside text files up to 2 MB, in your home folder. Hidden and generated folders are left out, and PDF and office documents are found by name only. Nothing that is read is stored. It can be turned off in Settings.
 - **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
 - **Built-in Command Palette** — quick access to system commands:
   - 💤 Sleep (suspend)
@@ -27,14 +27,15 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Themes** — light, dark, or matching the desktop. On Omarchy, Ntem takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
-- **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings.
+- **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
+- **More actions** — press `Tab` on a result to pin an app, show a file in its folder, copy its path, or delete a copied item.
 
 ---
 
 ## Requirements
 
 - Linux (X11 or Wayland)
-- Rust 1.80+ (`rustup` recommended)
+- Rust 1.90+ (`rustup` recommended)
 - Node.js and npm
 - WebKitGTK 4.1 and GTK 3 development libraries for the Tauri Linux webview
 - X11 clipboard support or a Wayland compositor with the data-control clipboard protocol for text, rich text, image, and file clipboard history
@@ -62,19 +63,17 @@ cargo build --release
 
 The compiled binary will be at `target/release/ntem`.
 
-## Release Packaging
+## Packages
 
-The project is designed to run on Ubuntu, Debian, Arch, and other Linux distributions by producing a portable release archive plus distro-native package artifacts from the same build.
+Packages are made for Debian 13, Ubuntu 26.04, Fedora 44 and Arch, each in a clean container of that system. To make one, with Podman or Docker:
 
 ```bash
-./scripts/build-release.sh
+mkdir -p dist
+podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" debian:13 /src/packaging/build.sh
+podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" debian:13 /src/packaging/check-install.sh
 ```
 
-This creates:
-
-- `dist/ntem-<version>-linux-<arch>.tar.gz` — portable Linux build
-- `dist/ntem_<version>_<arch>.deb` — Debian/Ubuntu package
-- `dist/ntem-<version>-<arch>-arch.pkg.tar.zst` — Arch package
+A tag such as `v0.2.0` makes all four on GitHub and publishes them as a release.
 
 ---
 
@@ -141,8 +140,7 @@ Ntem/
 │       └── system_control.rs  # Brightness and volume controls
 ├── ntem-hotkey/        # Library — global keyboard hotkey listener
 │   └── src/lib.rs
-└── scripts/
-    └── build-release.sh
+└── packaging/          # Packages for each distribution
 ```
 
 | Crate | Role |

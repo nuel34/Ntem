@@ -3,8 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, appIcon, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
+import type { AppSettings } from "./settings";
 
 const COMMAND_ICONS: Record<string, IconName> = {
+  "ntem.files": "folder",
+  "ntem.files-on": "folder",
   "ntem.clipboard": "clipboard",
   "ntem.snippets": "snippet",
   "ntem.settings": "settings",
@@ -24,7 +27,11 @@ type Description = { icon: IconName; label: string; action: string };
 
 function describe({ kind }: ResultItem): Description {
   if ("Application" in kind) return { icon: "app", label: "App", action: "Open" };
-  if ("File" in kind) return { icon: "file", label: "File", action: "Open" };
+  if ("File" in kind) {
+    return kind.File.folder
+      ? { icon: "folder", label: "Folder", action: "Open" }
+      : { icon: "file", label: "File", action: "Open" };
+  }
   if ("Calculation" in kind) {
     return { icon: "calculator", label: "Result", action: "Copy result" };
   }
@@ -49,11 +56,41 @@ function describe({ kind }: ResultItem): Description {
   if (id.startsWith("type:")) return { icon: "keyboard", label: "Keyword", action: "Use" };
   const own = id.startsWith("ntem.");
   return {
-    icon: COMMAND_ICONS[id] ?? "app",
+    icon: COMMAND_ICONS[id.split(":")[0]] ?? "app",
     label: own ? "Ntem" : "System",
-    action: own ? "Open" : "Run",
+    action: id === "ntem.files-on" ? "Turn on" : own ? "Open" : "Run",
   };
 }
+
+/** Looks for files on a screen of its own, apart from apps and commands. */
+type View = "root" | "files";
+
+type Found = {
+  view: View;
+  query: string;
+  items: ResultItem[];
+  /** Where the files found by their contents start in `items`. */
+  contentsAt: number;
+};
+
+/** Reading files takes longer, so it waits for a pause in typing. */
+const CONTENTS_PAUSE = 200;
+const CONTENTS_MIN_LENGTH = 3;
+
+const lookUp = (view: View, query: string) =>
+  view === "files" ? api.searchFiles(query) : api.search(query);
+
+const pathOf = ({ kind }: ResultItem) => ("File" in kind ? kind.File.path : "");
+
+type Action = {
+  label: string;
+  icon: IconName;
+  /** Asked before it runs, for what cannot be undone. */
+  question?: string;
+  /** Hides Ntem afterwards; otherwise the results are read again. */
+  closes?: boolean;
+  run: () => Promise<unknown>;
+};
 
 const commandId = (item?: ResultItem) =>
   item && "Command" in item.kind ? item.kind.Command.id : "";
@@ -87,22 +124,30 @@ function ResultIcon({ item, fallback }: { item: ResultItem; fallback: IconName }
 }
 
 export default function Launcher({
-  compact,
+  settings,
+  onChange,
   onOpenSettings,
 }: {
-  compact: boolean;
+  settings: AppSettings;
+  onChange: (change: Partial<AppSettings>) => Promise<boolean>;
   onOpenSettings: () => void;
 }) {
+  const compact = settings.layout === "compact";
   const [query, setQuery] = useState("");
   // The query travels with its results, so Enter never acts on an older list.
-  const [found, setFound] = useState<{ query: string; items: ResultItem[] } | null>(null);
+  const [view, setView] = useState<View>("root");
+  const [found, setFound] = useState<Found | null>(null);
+  const [reading, setReading] = useState<"" | "busy" | "partial">("");
   const [selected, setSelected] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [shown, setShown] = useState(0);
   // Whether the slim bar was opened without typing, to look at recent items.
   const [browsing, setBrowsing] = useState(false);
-  const collapsed = compact && !query.trim() && !browsing;
+  const [actions, setActions] = useState<Action[] | null>(null);
+  const [selectedAction, setSelectedAction] = useState(0);
+  const collapsed = compact && view === "root" && !query.trim() && !browsing;
+  const upToDate = found?.query === query && found.view === view;
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const items = found?.items ?? [];
@@ -110,15 +155,39 @@ export default function Launcher({
 
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setTimeout(
+    let timer: number;
+    const readContents = async (names: ResultItem[]) => {
+      try {
+        const { items: inside, complete } = await api.searchContents(query);
+        if (cancelled) return;
+        const listed = new Set(names.map(pathOf));
+        const added = inside.filter((item) => !listed.has(pathOf(item)));
+        setFound({ view, query, items: [...names, ...added], contentsAt: names.length });
+        setReading(complete ? "" : "partial");
+      } catch (reason) {
+        if (cancelled) return;
+        setReading("");
+        setError(String(reason));
+      }
+    };
+    setReading("");
+    timer = window.setTimeout(
       () => {
-        api
-          .search(query)
+        lookUp(view, query)
           .then((next) => {
             if (cancelled) return;
-            setFound({ query, items: next });
+            setFound({ view, query, items: next, contentsAt: next.length });
             setSelected(0);
             setConfirming(false);
+            setActions(null);
+            if (
+              view === "files" &&
+              settings.searchFiles &&
+              query.trim().length >= CONTENTS_MIN_LENGTH
+            ) {
+              setReading("busy");
+              timer = window.setTimeout(() => void readContents(next), CONTENTS_PAUSE);
+            }
           })
           .catch((reason: unknown) => {
             if (!cancelled) setError(String(reason));
@@ -130,13 +199,13 @@ export default function Launcher({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, shown]);
+  }, [view, query, shown, settings.searchFiles]);
 
   useEffect(() => {
     listRef.current
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest" });
-  }, [selected, found]);
+  }, [selected, selectedAction, found?.query, found?.view]);
 
   useEffect(() => {
     const focus = () => inputRef.current?.focus();
@@ -161,9 +230,22 @@ export default function Launcher({
 
   function changeQuery(value: string) {
     setQuery(value);
+    setActions(null);
     setError("");
     setConfirming(false);
     inputRef.current?.focus();
+  }
+
+  function openFiles(text: string) {
+    setView("files");
+    changeQuery(text);
+  }
+
+  /** Back to the main search, with nothing typed. */
+  function reset() {
+    setView("root");
+    changeQuery("");
+    setBrowsing(false);
   }
 
   function select(index: number) {
@@ -176,20 +258,99 @@ export default function Launcher({
     async (item: ResultItem) => {
       const id = commandId(item);
       if (id === "ntem.settings") return onOpenSettings();
+      if (id === "ntem.files") return openFiles("");
+      if (id.startsWith("ntem.files:")) return openFiles(id.slice("ntem.files:".length));
+      if (id === "ntem.files-on") {
+        if (await onChange({ searchFiles: true })) setShown((count) => count + 1);
+        return;
+      }
       if (id === "ntem.clipboard") return changeQuery("clipboard ");
       if (id.startsWith("type:")) return changeQuery(id.slice(5));
       if (id === "ntem.snippets") return changeQuery("snippets ");
       try {
         await api.launch(item);
-        changeQuery("");
-        setBrowsing(false);
+        reset();
         await getCurrentWindow().hide();
       } catch (reason) {
         setError(String(reason));
       }
     },
-    [onOpenSettings],
+    [onChange, onOpenSettings],
   );
+
+  /** What else can be done with a result, besides what Enter does. */
+  function moreActions({ kind }: ResultItem): Action[] {
+    if ("Application" in kind) {
+      const { exec } = kind.Application;
+      const { pinnedApps } = settings;
+      const pinned = pinnedApps.includes(exec);
+      return [
+        {
+          label: pinned ? "Unpin" : "Pin to the top",
+          icon: "pin",
+          run: () =>
+            onChange({
+              pinnedApps: pinned
+                ? pinnedApps.filter((pin) => pin !== exec)
+                : [...pinnedApps, exec],
+            }),
+        },
+      ];
+    }
+    if ("File" in kind) {
+      const { path } = kind.File;
+      return [
+        {
+          label: "Show in folder",
+          icon: "folder",
+          closes: true,
+          run: () => api.showInFolder(path),
+        },
+        { label: "Copy path", icon: "clipboard", closes: true, run: () => api.copy(path) },
+      ];
+    }
+    if ("ClipboardHistory" in kind) {
+      const { id } = kind.ClipboardHistory;
+      return [
+        {
+          label: "Delete from history",
+          icon: "delete",
+          question: "Press Enter again to delete it",
+          run: () => api.deleteClipboardItem(id),
+        },
+      ];
+    }
+    return [];
+  }
+
+  function openActions() {
+    if (collapsed || !current || !upToDate) return;
+    const more = moreActions(current);
+    if (more.length === 0) return;
+    setActions(more);
+    setSelectedAction(0);
+    setConfirming(false);
+  }
+
+  async function runAction(action: Action) {
+    if (action.question && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
+    try {
+      await action.run();
+      setActions(null);
+      if (action.closes) {
+        reset();
+        await getCurrentWindow().hide();
+      } else {
+        setShown((count) => count + 1);
+      }
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
 
   function choose(item: ResultItem) {
     if (commandId(item) in NEEDS_CONFIRMATION && !confirming) {
@@ -202,14 +363,14 @@ export default function Launcher({
   async function chooseCurrent() {
     // Nothing is on show in the slim bar, so there is nothing to choose.
     if (collapsed) return;
-    if (found?.query === query) {
+    if (upToDate) {
       if (current) choose(current);
       return;
     }
     // Enter came before the results did.
     try {
-      const next = await api.search(query);
-      setFound({ query, items: next });
+      const next = await lookUp(view, query);
+      setFound({ view, query, items: next, contentsAt: next.length });
       setSelected(0);
       setConfirming(false);
       if (next[0]) {
@@ -223,6 +384,26 @@ export default function Launcher({
 
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.nativeEvent.isComposing) return;
+    if (event.key === "Tab" && !event.shiftKey && !collapsed) {
+      event.preventDefault();
+      if (actions) setActions(null);
+      else openActions();
+      return;
+    }
+    if (actions && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === "Enter") {
+        if (!event.repeat) void runAction(actions[selectedAction]);
+      } else if (event.key === "Escape") {
+        if (confirming) setConfirming(false);
+        else setActions(null);
+      } else {
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setSelectedAction((selectedAction + step + actions.length) % actions.length);
+        setConfirming(false);
+      }
+      return;
+    }
     const move = (step: number) => {
       event.preventDefault();
       if (collapsed) setBrowsing(true);
@@ -237,25 +418,46 @@ export default function Launcher({
       event.preventDefault();
       if (confirming) setConfirming(false);
       else if (query) changeQuery("");
+      else if (view === "files") reset();
       else if (compact && browsing) setBrowsing(false);
       else void getCurrentWindow().hide();
+    } else if (event.key === "Backspace" && !query && view === "files") {
+      event.preventDefault();
+      if (!event.repeat) reset();
     } else if (event.key === "," && event.ctrlKey) {
       event.preventDefault();
       onOpenSettings();
     }
   }
 
-  const home = !found?.query.trim();
-  const heading = (item: ResultItem) => {
-    if (home) return commandId(item).startsWith("ntem.") ? "Ntem" : "Recent";
-    return "File" in item.kind ? "Files" : "";
+  const files = found?.view === "files";
+  const home = !files && !found?.query.trim();
+  const heading = (item: ResultItem, index: number) => {
+    if (files) {
+      if (!("File" in item.kind)) return "";
+      if (index >= found.contentsAt) return "Inside files";
+      return found.query.trim() ? "Names" : "Recent files";
+    }
+    if (home) {
+      if (commandId(item).startsWith("ntem.")) return "Ntem";
+      const pinned =
+        "Application" in item.kind && settings.pinnedApps.includes(item.kind.Application.exec);
+      return pinned ? "Pinned" : "Recent";
+    }
+    return "";
   };
-  const searchesClipboard = /^clipboard\b/i.test(query.trim());
+  const searchesClipboard = !files && /^clipboard\b/i.test(query.trim());
 
   return (
     <>
       <div className={collapsed ? "search collapsed" : "search"}>
-        <Icon name="search" />
+        {view === "files" ? (
+          <button aria-label="Back" className="search-back" onClick={reset} type="button">
+            <Icon name="back" />
+          </button>
+        ) : (
+          <Icon name="search" />
+        )}
         <input
           ref={inputRef}
           aria-activedescendant={current ? `result-${selected}` : undefined}
@@ -263,9 +465,19 @@ export default function Launcher({
           aria-expanded={!collapsed}
           aria-label="Search"
           autoComplete="off"
-          onChange={(event) => changeQuery(event.target.value)}
+          onChange={(event) => {
+            const text = event.target.value;
+            // "file report" typed in the main search goes straight there.
+            const files = view === "root" && /^files?\s(.*)$/i.exec(text);
+            if (files) openFiles(files[1]);
+            else changeQuery(text);
+          }}
           onKeyDown={onKeyDown}
-          placeholder={(collapsed && error) || "Search apps, files and commands"}
+          placeholder={
+            view === "files"
+              ? "Search files by name or by what is inside"
+              : (collapsed && error) || "Search apps and commands"
+          }
           role="combobox"
           spellCheck={false}
           value={query}
@@ -284,10 +496,38 @@ export default function Launcher({
       </div>
 
       <div className="results" hidden={collapsed} id="results" ref={listRef} role="listbox">
-        {items.map((item, index) => {
+        {actions && current && (
+          <>
+            <h2 className="group">{current.title}</h2>
+            {actions.map((action, index) => (
+              <div
+                aria-selected={index === selectedAction}
+                className="result"
+                key={action.label}
+                onClick={() => {
+                  setSelectedAction(index);
+                  void runAction(action);
+                }}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseMove={() => {
+                  if (index === selectedAction) return;
+                  setSelectedAction(index);
+                  setConfirming(false);
+                }}
+                role="option"
+              >
+                <span className="result-icon">
+                  <Icon name={action.icon} />
+                </span>
+                <span className="result-title">{action.label}</span>
+              </div>
+            ))}
+          </>
+        )}
+        {(actions ? [] : items).map((item, index) => {
           const { icon, label } = describe(item);
-          const title = heading(item);
-          const isNewGroup = title && (index === 0 || heading(items[index - 1]) !== title);
+          const title = heading(item, index);
+          const isNewGroup = title && (index === 0 || heading(items[index - 1], index - 1) !== title);
           return (
             <div key={`${index}-${item.title}`} role="presentation">
               {isNewGroup && <h2 className="group">{title}</h2>}
@@ -316,15 +556,15 @@ export default function Launcher({
           );
         })}
 
-        {home && found && !items.some((item) => heading(item) === "Recent") && (
+        {!actions && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
           <div className="tips">
             <h2 className="group">Try typing</h2>
             {[
               ["volume 60%", "Set the volume or brightness"],
               ["24 * 16", "Work something out"],
-              ["file report", "Find a file by name"],
+              ["file report", "Find a file by name or by what is inside"],
             ].map(([example, meaning]) => (
-              <button key={example} onClick={() => changeQuery(example)} type="button">
+              <button key={example} onClick={() => (example.startsWith("file ") ? openFiles(example.slice(5)) : changeQuery(example))} type="button">
                 <code>{example}</code>
                 <span>{meaning}</span>
               </button>
@@ -332,10 +572,12 @@ export default function Launcher({
           </div>
         )}
 
-        {!home && items.length === 0 && (
+        {found && !home && items.length === 0 && reading !== "busy" && (
           <p className="empty">
             {searchesClipboard
               ? "Nothing copied yet that matches."
+              : files && !found.query.trim()
+              ? "No files in your home folder yet."
               : `No matches for “${found?.query.trim()}”.`}
           </p>
         )}
@@ -343,12 +585,33 @@ export default function Launcher({
 
       <footer className="bar" hidden={collapsed}>
         <span className={error ? "bar-message error" : "bar-message"} role="status">
-          {error || (confirming && NEEDS_CONFIRMATION[commandId(current)]) || ""}
+          {error ||
+            (confirming &&
+              (actions
+                ? actions[selectedAction].question
+                : NEEDS_CONFIRMATION[commandId(current)])) ||
+            (reading === "busy" && "Looking inside files…") ||
+            (reading === "partial" && "Not every file was read. Type more to narrow it down.") ||
+            ""}
         </span>
-        {current && !confirming && (
-          <span className="hint">
-            {describe(current).action} <kbd>Enter</kbd>
-          </span>
+        {actions ? (
+          <button className="hint" onClick={() => setActions(null)} type="button">
+            Back <kbd>Esc</kbd>
+          </button>
+        ) : (
+          current &&
+          !confirming && (
+            <>
+              <span className="hint">
+                {describe(current).action} <kbd>Enter</kbd>
+              </span>
+              {moreActions(current).length > 0 && (
+                <button className="hint" onClick={openActions} type="button">
+                  Actions <kbd>Tab</kbd>
+                </button>
+              )}
+            </>
+          )
         )}
         <button className="hint" onClick={onOpenSettings} type="button">
           Settings <kbd>Ctrl ,</kbd>

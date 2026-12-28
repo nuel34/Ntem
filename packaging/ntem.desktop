@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ntem
+GenericName=Application Launcher
+Comment=Open apps, find files and get back what you copied
+Exec=ntem
+Icon=ntem
+Terminal=false
+Categories=Utility;
+Keywords=launcher;search;run;clipboard;snippets;
