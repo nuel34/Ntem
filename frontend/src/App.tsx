@@ -83,8 +83,17 @@ export default function App() {
 
   useEffect(() => {
     const height = isExpanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
-    void getCurrentWindow()
-      .setSize(new LogicalSize(WINDOW_WIDTH, height))
+    const launcherWindow = getCurrentWindow();
+    // Hyprland ignores a floating window that asks to shrink, but keeps it
+    // within its minimum and maximum size.
+    void launcherWindow
+      .setSizeConstraints({
+        minWidth: WINDOW_WIDTH,
+        maxWidth: WINDOW_WIDTH,
+        minHeight: height,
+        maxHeight: height,
+      })
+      .then(() => launcherWindow.setSize(new LogicalSize(WINDOW_WIDTH, height)))
       .catch((error: unknown) => setStatus(String(error)));
   }, [isExpanded]);
 

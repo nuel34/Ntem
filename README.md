@@ -95,6 +95,18 @@ Set `RUST_LOG=info` for log output:
 RUST_LOG=info cargo run -p vela
 ```
 
+### Desktop shortcut
+
+If the global shortcut does not work on your desktop, bind a key to `vela --toggle`
+in the desktop's own settings. It shows or hides the launcher, starts Vela if needed,
+and needs no access to `/dev/input`. `vela --background` starts Vela without showing it.
+
+On Hyprland (Lua configuration):
+
+```lua
+hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("vela --toggle"))
+```
+
 ---
 
 ## Crate Layout
@@ -107,6 +119,7 @@ Vela/
 │   └── src/styles.css
 ├── vela/               # Binary crate — entry point
 │   ├── src/main.rs      # Tauri host and UI commands
+│   ├── src/instance.rs  # Single running copy and `vela --toggle`
 │   └── tauri.conf.json
 ├── vela-core/          # Rust library — launcher engine, search, commands
 │   └── src/
