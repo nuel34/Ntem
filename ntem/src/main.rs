@@ -29,7 +29,7 @@ use ntem_core::{
     app_index::index_applications,
     calculator, command_palette,
     command_palette::builtin_commands,
-    exchange_rates,
+    currencies, exchange_rates,
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
     rank::Ranker,
@@ -542,7 +542,7 @@ fn search_results(
                     .app_cache_dir()
                     .map_err(|error| error.to_string())?
                     .join("exchange-rates.json");
-                exchange_rates::convert(&cache, amount, &from, &to)?.map(|(value, days)| {
+                exchange_rates::convert(&cache, amount, from, to)?.map(|(value, days)| {
                     let age = match days {
                         0 => String::new(),
                         1 => ", 1 day old".to_string(),
@@ -559,7 +559,7 @@ fn search_results(
                         kind: ResultKind::Calculation {
                             expression: format!("{} {from}", money(amount)),
                             value,
-                            names: [&from, &to].map(|code| units::currency_name(code).to_string()),
+                            names: [from, to].map(|code| currencies::name(code).to_string()),
                         },
                     }
                 })

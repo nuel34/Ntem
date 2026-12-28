@@ -3,6 +3,7 @@
 pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
+pub mod currencies;
 pub mod emoji;
 pub mod exchange_rates;
 pub mod units;

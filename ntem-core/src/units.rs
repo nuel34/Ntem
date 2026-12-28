@@ -1,5 +1,7 @@
 //! Converts between units, as in "10 km to miles", and reads money amounts.
 
+use crate::currencies;
+
 /// Names, what is measured, and how to reach the base unit: value * factor + offset.
 type Unit = (&'static [&'static str], &'static str, f64, f64);
 
@@ -58,17 +60,6 @@ const UNITS: &[Unit] = &[
     (&["tib", "tebibyte"], "data", 1_099_511_627_776.0, 0.0),
 ];
 
-const MONEY: &[(&[&str], &str)] = &[
-    (&["$", "dollar"], "USD"),
-    (&["€", "euro"], "EUR"),
-    (&["£", "pound", "quid"], "GBP"),
-    (&["₵", "gh₵", "cedi"], "GHS"),
-    (&["₦", "naira"], "NGN"),
-    (&["¥", "yen"], "JPY"),
-    (&["₹", "rupee"], "INR"),
-    (&["rand"], "ZAR"),
-];
-
 #[derive(Debug, PartialEq)]
 pub struct Request {
     amount: f64,
@@ -78,7 +69,15 @@ pub struct Request {
 
 /// Reads "10 km to miles", "72f in c" or "$20 to ghs".
 pub fn parse(query: &str) -> Option<Request> {
-    let query = query.trim();
+    let query = query.trim().trim_end_matches('?').to_lowercase();
+    let query = ["convert ", "how much is ", "what is ", "what's "]
+        .iter()
+        .find_map(|start| query.strip_prefix(start))
+        .unwrap_or(&query);
+    // "usd to ghs" asks about one of them.
+    let one = format!("1 {query}");
+    let has_amount = query.contains(|c: char| c.is_ascii_digit());
+    let query = if has_amount { query } else { &one };
     let digits = query.find(|c: char| c.is_ascii_digit() || c == '.' || c == '-')?;
     let (symbol, rest) = query.split_at(digits);
     let end = rest
@@ -130,19 +129,16 @@ impl Request {
         Some([write(&self.from)?, write(&self.to)?])
     }
 
-    /// The amount and the two currency codes, if this can be about money.
-    pub fn money(&self) -> Option<(f64, String, String)> {
-        let code = |word: &str| {
-            let known = MONEY.iter().find(|(names, _)| is_named(names, word));
-            match known {
-                Some((_, code)) => Some(code.to_string()),
-                None if word.len() == 3 && word.bytes().all(|b| b.is_ascii_alphabetic()) => {
-                    Some(word.to_uppercase())
-                }
-                None => None,
-            }
+    /// The amount and the two currency codes, if this is about money.
+    pub fn money(&self) -> Option<(f64, &'static str, &'static str)> {
+        // "5k dollars" and "2 million naira".
+        let (times, from) = match self.from.split_once(' ') {
+            Some(("k" | "thousand", rest)) => (1e3, rest),
+            Some(("m" | "million", rest)) => (1e6, rest),
+            Some(("b" | "bn" | "billion", rest)) => (1e9, rest),
+            _ => (1.0, self.from.as_str()),
         };
-        Some((self.amount, code(&self.from)?, code(&self.to)?))
+        Some((self.amount * times, currencies::find(from)?, currencies::find(&self.to)?))
     }
 }
 
@@ -169,27 +165,6 @@ fn full_name(names: &[&str]) -> String {
     name
 }
 
-/// The name of a common currency, or its code.
-pub fn currency_name(code: &str) -> &str {
-    match code {
-        "USD" => "US dollars",
-        "EUR" => "Euros",
-        "GBP" => "British pounds",
-        "GHS" => "Ghanaian cedis",
-        "NGN" => "Nigerian naira",
-        "JPY" => "Japanese yen",
-        "CNY" => "Chinese yuan",
-        "INR" => "Indian rupees",
-        "ZAR" => "South African rand",
-        "KES" => "Kenyan shillings",
-        "XOF" => "West African francs",
-        "CAD" => "Canadian dollars",
-        "AUD" => "Australian dollars",
-        "CHF" => "Swiss francs",
-        other => other,
-    }
-}
-
 /// Keeps seven significant digits, which hides binary rounding.
 fn round(value: f64) -> f64 {
     format!("{value:.6e}").parse().unwrap_or(value)
@@ -211,7 +186,7 @@ mod tests {
         assert_eq!(convert("8 fl oz to cups"), Some((1.0, "cup")));
         assert_eq!(convert("2 gib to mb"), Some((2147.484, "mb")));
         assert_eq!(convert("90 min to h"), Some((1.5, "h")));
-        for wrong in ["10 km to kg", "km to miles", "10 km", "10 km to", "24 * 16", "3 blind mice"] {
+        for wrong in ["10 km to kg", "10 km", "10 km to", "24 * 16", "3 blind mice"] {
             assert_eq!(convert(wrong), None, "{wrong}");
         }
     }
@@ -239,10 +214,17 @@ mod tests {
     #[test]
     fn reads_money() {
         let money = |query: &str| parse(query).and_then(|request| request.money());
-        let expected = |amount, from: &str, to: &str| Some((amount, from.into(), to.into()));
+        let expected = |amount: f64, from: &'static str, to: &'static str| Some((amount, from, to));
         assert_eq!(money("$20 to ghs"), expected(20.0, "USD", "GHS"));
         assert_eq!(money("100 cedis in euros"), expected(100.0, "GHS", "EUR"));
         assert_eq!(money("5 usd to £"), expected(5.0, "USD", "GBP"));
-        assert_eq!(money("5 apples to pears"), None);
+        assert_eq!(money("20 dollars to ghana cedis"), expected(20.0, "USD", "GHS"));
+        assert_eq!(money("How much is 5k naira in US dollars?"), expected(5e3, "NGN", "USD"));
+        assert_eq!(money("2 million yen to euro"), expected(2e6, "JPY", "EUR"));
+        assert_eq!(money("usd to ghs"), expected(1.0, "USD", "GHS"));
+        assert_eq!(money("GH₵50 to cfa"), expected(50.0, "GHS", "XOF"));
+        for wrong in ["5 apples to pears", "how to use", "back to work", "20 dollars to"] {
+            assert_eq!(money(wrong), None, "{wrong}");
+        }
     }
 }

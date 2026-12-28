@@ -54,8 +54,11 @@ pub fn convert(
 fn cross(table: &Table, amount: f64, from: &str, to: &str) -> Option<f64> {
     let (from, to) = (table.rates.get(from)?, table.rates.get(to)?);
     let value = amount / from * to;
-    let places = if value.abs() < 1.0 { 1e4 } else { 1e2 };
-    value.is_finite().then_some((value * places).round() / places)
+    if value.abs() < 1.0 {
+        // Four digits that count, so that a few rials are not shown as nothing.
+        return format!("{value:.3e}").parse().ok();
+    }
+    value.is_finite().then_some((value * 100.0).round() / 100.0)
 }
 
 fn fetch(cache: &Path) -> Option<Table> {
@@ -84,13 +87,14 @@ mod tests {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let data = format!(
             r#"{{"result":"success","time_last_update_unix":{},"time_next_update_unix":{},
-                "rates":{{"USD":1,"GHS":12,"EUR":0.9}}}}"#,
+                "rates":{{"USD":1,"GHS":12,"EUR":0.9,"IRR":1300000}}}}"#,
             now - 90_000,
             now + 60
         );
         fs::write(&cache, data).unwrap();
         assert_eq!(convert(&cache, 20.0, "USD", "GHS").unwrap(), Some((240.0, 1)));
         assert_eq!(convert(&cache, 1.0, "GHS", "EUR").unwrap(), Some((0.075, 1)));
+        assert_eq!(convert(&cache, 20.0, "IRR", "USD").unwrap(), Some((0.00001538, 1)));
         assert_eq!(convert(&cache, 1.0, "USD", "XXX").unwrap(), None);
         fs::remove_file(cache).unwrap();
         assert!(read(br#"{"result":"error"}"#).is_none());
