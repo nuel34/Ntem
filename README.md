@@ -12,6 +12,9 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 ## Features
 
 - **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
+- **Window switching** — pick “Switch windows” or type `window ` to go to an open window. Works on Hyprland, Sway and X11; other Wayland desktops, such as GNOME and KDE, do not let apps do this.
+- **Emoji** — pick “Emoji” or type `emoji fire`, and press Enter to copy it. The ones you use come first.
+- **Conversion** — type `10 km to miles`, `72 f in c` or `$20 to ghs`. Money uses [rates by Exchange Rate API](https://www.exchangerate-api.com), downloaded at most once a day and only when you convert money. The amount and currencies are not sent.
 - **File search** — on a screen of its own: pick “Find files”, type `file report`, or choose “Search files for …” under any search. It looks at names first and then inside text files up to 2 MB, in your home folder. Hidden and generated folders are left out, and PDF and office documents are found by name only. Nothing that is read is stored. It can be turned off in Settings.
 - **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
 - **Built-in Command Palette** — quick access to system commands:

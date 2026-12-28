@@ -8,6 +8,8 @@ import type { AppSettings } from "./settings";
 const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.files": "folder",
   "ntem.files-on": "folder",
+  "ntem.windows": "windows",
+  "ntem.emoji": "smile",
   "ntem.clipboard": "clipboard",
   "ntem.snippets": "snippet",
   "ntem.settings": "settings",
@@ -32,6 +34,8 @@ function describe({ kind }: ResultItem): Description {
       ? { icon: "folder", label: "Folder", action: "Open" }
       : { icon: "file", label: "File", action: "Open" };
   }
+  if ("Window" in kind) return { icon: "windows", label: "Window", action: "Switch" };
+  if ("Emoji" in kind) return { icon: "smile", label: "Emoji", action: "Copy" };
   if ("Calculation" in kind) {
     return { icon: "calculator", label: "Result", action: "Copy result" };
   }
@@ -62,8 +66,38 @@ function describe({ kind }: ResultItem): Description {
   };
 }
 
-/** Looks for files on a screen of its own, apart from apps and commands. */
-type View = "root" | "files";
+/** Screens of their own, apart from apps and commands. */
+type View = "root" | "files" | "windows" | "emoji";
+
+const VIEWS: Record<
+  Exclude<View, "root">,
+  {
+    /** What opens it when typed in the main search. */
+    typed: RegExp;
+    placeholder: string;
+    empty: string;
+    search: (query: string) => Promise<ResultItem[]>;
+  }
+> = {
+  files: {
+    typed: /^files?\s(.*)$/i,
+    placeholder: "Search files by name or by what is inside",
+    empty: "No files in your home folder yet.",
+    search: api.searchFiles,
+  },
+  windows: {
+    typed: /^windows?\s(.*)$/i,
+    placeholder: "Switch to an open window",
+    empty: "No other windows are open.",
+    search: api.searchWindows,
+  },
+  emoji: {
+    typed: /^emojis?\s(.*)$/i,
+    placeholder: "Search emoji",
+    empty: "",
+    search: api.searchEmoji,
+  },
+};
 
 type Found = {
   view: View;
@@ -78,7 +112,7 @@ const CONTENTS_PAUSE = 200;
 const CONTENTS_MIN_LENGTH = 3;
 
 const lookUp = (view: View, query: string) =>
-  view === "files" ? api.searchFiles(query) : api.search(query);
+  view === "root" ? api.search(query) : VIEWS[view].search(query);
 
 const pathOf = ({ kind }: ResultItem) => ("File" in kind ? kind.File.path : "");
 
@@ -96,7 +130,12 @@ const commandId = (item?: ResultItem) =>
   item && "Command" in item.kind ? item.kind.Command.id : "";
 
 function ResultIcon({ item, fallback }: { item: ResultItem; fallback: IconName }) {
-  const name = "Application" in item.kind ? item.kind.Application.icon : null;
+  const name =
+    "Application" in item.kind
+      ? item.kind.Application.icon
+      : "Window" in item.kind
+        ? item.kind.Window.icon
+        : null;
   const [source, setSource] = useState<string | null>(null);
 
   useEffect(() => {
@@ -114,7 +153,9 @@ function ResultIcon({ item, fallback }: { item: ResultItem; fallback: IconName }
 
   return (
     <span className="result-icon">
-      {source ? (
+      {"Emoji" in item.kind ? (
+        <span className="emoji">{item.kind.Emoji.text}</span>
+      ) : source ? (
         <img alt="" onError={() => setSource(null)} src={source} />
       ) : (
         <Icon name={fallback} />
@@ -190,7 +231,11 @@ export default function Launcher({
             }
           })
           .catch((reason: unknown) => {
-            if (!cancelled) setError(String(reason));
+            if (cancelled) return;
+            setFound({ view, query, items: [], contentsAt: 0 });
+            setSelected(0);
+            setActions(null);
+            setError(String(reason));
           });
       },
       query ? 30 : 0,
@@ -236,8 +281,8 @@ export default function Launcher({
     inputRef.current?.focus();
   }
 
-  function openFiles(text: string) {
-    setView("files");
+  function openView(next: View, text: string) {
+    setView(next);
     changeQuery(text);
   }
 
@@ -258,8 +303,10 @@ export default function Launcher({
     async (item: ResultItem) => {
       const id = commandId(item);
       if (id === "ntem.settings") return onOpenSettings();
-      if (id === "ntem.files") return openFiles("");
-      if (id.startsWith("ntem.files:")) return openFiles(id.slice("ntem.files:".length));
+      if (id === "ntem.files") return openView("files", "");
+      if (id === "ntem.windows") return openView("windows", "");
+      if (id === "ntem.emoji") return openView("emoji", "");
+      if (id.startsWith("ntem.files:")) return openView("files", id.slice("ntem.files:".length));
       if (id === "ntem.files-on") {
         if (await onChange({ searchFiles: true })) setShown((count) => count + 1);
         return;
@@ -418,10 +465,10 @@ export default function Launcher({
       event.preventDefault();
       if (confirming) setConfirming(false);
       else if (query) changeQuery("");
-      else if (view === "files") reset();
+      else if (view !== "root") reset();
       else if (compact && browsing) setBrowsing(false);
       else void getCurrentWindow().hide();
-    } else if (event.key === "Backspace" && !query && view === "files") {
+    } else if (event.key === "Backspace" && !query && view !== "root") {
       event.preventDefault();
       if (!event.repeat) reset();
     } else if (event.key === "," && event.ctrlKey) {
@@ -431,7 +478,7 @@ export default function Launcher({
   }
 
   const files = found?.view === "files";
-  const home = !files && !found?.query.trim();
+  const home = (found?.view ?? "root") === "root" && !found?.query.trim();
   const heading = (item: ResultItem, index: number) => {
     if (files) {
       if (!("File" in item.kind)) return "";
@@ -446,12 +493,12 @@ export default function Launcher({
     }
     return "";
   };
-  const searchesClipboard = !files && /^clipboard\b/i.test(query.trim());
+  const searchesClipboard = view === "root" && /^clipboard\b/i.test(query.trim());
 
   return (
     <>
       <div className={collapsed ? "search collapsed" : "search"}>
-        {view === "files" ? (
+        {view !== "root" ? (
           <button aria-label="Back" className="search-back" onClick={reset} type="button">
             <Icon name="back" />
           </button>
@@ -468,14 +515,16 @@ export default function Launcher({
           onChange={(event) => {
             const text = event.target.value;
             // "file report" typed in the main search goes straight there.
-            const files = view === "root" && /^files?\s(.*)$/i.exec(text);
-            if (files) openFiles(files[1]);
-            else changeQuery(text);
+            for (const [name, { typed }] of Object.entries(VIEWS)) {
+              const match = view === "root" && typed.exec(text);
+              if (match) return openView(name as View, match[1]);
+            }
+            changeQuery(text);
           }}
           onKeyDown={onKeyDown}
           placeholder={
-            view === "files"
-              ? "Search files by name or by what is inside"
+            view !== "root"
+              ? VIEWS[view].placeholder
               : (collapsed && error) || "Search apps and commands"
           }
           role="combobox"
@@ -562,9 +611,10 @@ export default function Launcher({
             {[
               ["volume 60%", "Set the volume or brightness"],
               ["24 * 16", "Work something out"],
+              ["10 km to miles", "Convert units or money"],
               ["file report", "Find a file by name or by what is inside"],
             ].map(([example, meaning]) => (
-              <button key={example} onClick={() => (example.startsWith("file ") ? openFiles(example.slice(5)) : changeQuery(example))} type="button">
+              <button key={example} onClick={() => (example.startsWith("file ") ? openView("files", example.slice(5)) : changeQuery(example))} type="button">
                 <code>{example}</code>
                 <span>{meaning}</span>
               </button>
@@ -572,12 +622,12 @@ export default function Launcher({
           </div>
         )}
 
-        {found && !home && items.length === 0 && reading !== "busy" && (
+        {found && !home && !error && items.length === 0 && reading !== "busy" && (
           <p className="empty">
             {searchesClipboard
               ? "Nothing copied yet that matches."
-              : files && !found.query.trim()
-              ? "No files in your home folder yet."
+              : found.view !== "root" && !found.query.trim()
+              ? VIEWS[found.view].empty
               : `No matches for “${found?.query.trim()}”.`}
           </p>
         )}

@@ -56,20 +56,28 @@ impl UsageStore {
 
     /// The files opened from Ntem that still exist, most used first.
     pub fn files(&self) -> Vec<PathBuf> {
+        self.used("file:")
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|path| path.exists())
+            .collect()
+    }
+
+    pub fn emoji(&self) -> Vec<String> {
+        self.used("emoji:")
+    }
+
+    fn used(&self, prefix: &str) -> Vec<String> {
         let Ok(entries) = self.entries.read() else {
             return Vec::new();
         };
         let now = now();
-        let mut files: Vec<_> = entries
+        let mut used: Vec<_> = entries
             .iter()
-            .filter_map(|(key, usage)| Some((usage.at(now), key.strip_prefix("file:")?)))
+            .filter_map(|(key, usage)| Some((usage.at(now), key.strip_prefix(prefix)?)))
             .collect();
-        files.sort_by(|left, right| right.0.total_cmp(&left.0));
-        files
-            .into_iter()
-            .map(|(_, path)| PathBuf::from(path))
-            .filter(|path| path.exists())
-            .collect()
+        used.sort_by(|left, right| right.0.total_cmp(&left.0));
+        used.into_iter().map(|(_, key)| key.to_string()).collect()
     }
 
     pub fn record(&self, kind: &ResultKind) -> Result<(), String> {
@@ -117,6 +125,7 @@ fn key(kind: &ResultKind) -> Option<String> {
         ResultKind::Application { exec, .. } => Some(format!("app:{exec}")),
         ResultKind::Command { id } => Some(format!("command:{id}")),
         ResultKind::File { path, .. } => Some(format!("file:{}", path.display())),
+        ResultKind::Emoji { text } => Some(format!("emoji:{text}")),
         _ => None,
     }
 }

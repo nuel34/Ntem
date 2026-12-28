@@ -208,6 +208,11 @@ main:has(.collapsed) {
   height: 28px;
   object-fit: contain;
 }
+.emoji {
+  color: var(--fg);
+  font-size: 20px;
+  line-height: 1;
+}
 .result-title,
 .result-subtitle {
   overflow: hidden;

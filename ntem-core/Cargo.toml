@@ -11,4 +11,5 @@ walkdir = { workspace = true }
 freedesktop_entry_parser = { workspace = true }
 xdg = { workspace = true }
 regex = "1"
+emojis = "0.9"
 tokio = { workspace = true }

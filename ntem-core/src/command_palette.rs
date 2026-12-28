@@ -7,6 +7,8 @@ use std::process::{Child, Command};
 pub fn builtin_commands() -> Vec<ResultItem> {
     [
         ("ntem.files", "Find files", "By name or by what is inside"),
+        ("ntem.windows", "Switch windows", "Go to a window that is open"),
+        ("ntem.emoji", "Emoji", "Find one by name and copy it"),
         ("ntem.clipboard", "Clipboard history", "Find something you copied"),
         ("ntem.snippets", "Snippets", "Copy saved text"),
         ("ntem.settings", "Ntem settings", "Shortcut, theme, clipboard and snippets"),
@@ -29,6 +31,8 @@ pub fn command_keywords(id: &str) -> &'static [&'static str] {
     match id {
         "ntem.settings" => &["preferences", "options"],
         "ntem.files" => &["file", "documents", "folders"],
+        "ntem.windows" => &["open windows"],
+        "ntem.emoji" => &["emojis", "smiley"],
         "ntem.clipboard" => &["paste", "copied"],
         "system.sleep" => &["suspend"],
         "system.reboot" => &["reboot"],
