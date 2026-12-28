@@ -4,9 +4,11 @@ pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
 pub mod file_search;
+pub mod rank;
 pub mod snippets;
 pub mod system_control;
 pub mod terminal;
+pub mod usage;
 
 /// A single result item shown in the launcher.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -26,6 +28,9 @@ pub enum ResultKind {
         icon: Option<String>,
         /// Whether the app has to run inside a terminal emulator.
         terminal: bool,
+        /// Other words that find the app, such as "browser".
+        #[serde(default)]
+        keywords: Vec<String>,
     },
     File { path: std::path::PathBuf },
     Command { id: String },

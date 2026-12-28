@@ -1,45 +1,51 @@
 //! Built-in commands available from the command palette.
 
 use crate::{ResultItem, ResultKind};
+use std::process::{Child, Command};
 
-/// Returns the list of built-in system commands.
+/// Returns the built-in commands. The interface carries out the `vela.` ones.
 pub fn builtin_commands() -> Vec<ResultItem> {
-    vec![
-        ResultItem {
-            title: "Sleep".to_string(),
-            subtitle: Some("Put the system to sleep".to_string()),
-            kind: ResultKind::Command { id: "system.sleep".to_string() },
-        },
-        ResultItem {
-            title: "Reboot".to_string(),
-            subtitle: Some("Restart the computer".to_string()),
-            kind: ResultKind::Command { id: "system.reboot".to_string() },
-        },
-        ResultItem {
-            title: "Shutdown".to_string(),
-            subtitle: Some("Power off the computer".to_string()),
-            kind: ResultKind::Command { id: "system.shutdown".to_string() },
-        },
-        ResultItem {
-            title: "Lock Screen".to_string(),
-            subtitle: Some("Lock the current session".to_string()),
-            kind: ResultKind::Command { id: "system.lock".to_string() },
-        },
+    [
+        ("vela.clipboard", "Clipboard history", "Find something you copied"),
+        ("vela.snippets", "Snippets", "Copy saved text"),
+        ("vela.settings", "Vela settings", "Shortcut, theme, clipboard and snippets"),
+        ("system.lock", "Lock screen", "Lock this session"),
+        ("system.sleep", "Sleep", "Suspend the computer"),
+        ("system.reboot", "Restart", "Reboot the computer"),
+        ("system.shutdown", "Shut down", "Power off the computer"),
     ]
+    .into_iter()
+    .map(|(id, title, subtitle)| ResultItem {
+        title: title.to_string(),
+        subtitle: Some(subtitle.to_string()),
+        kind: ResultKind::Command { id: id.to_string() },
+    })
+    .collect()
 }
 
-/// Execute a built-in command by its id.
-pub fn run_command(id: &str) {
+/// Other words that find a command, such as the names it had before.
+pub fn command_keywords(id: &str) -> &'static [&'static str] {
     match id {
-        "system.sleep" => { let _ = std::process::Command::new("systemctl").arg("suspend").spawn(); }
-        "system.reboot" => { let _ = std::process::Command::new("systemctl").arg("reboot").spawn(); }
-        "system.shutdown" => { let _ = std::process::Command::new("systemctl").arg("poweroff").spawn(); }
-        "system.lock" => {
-            let _ = std::process::Command::new("loginctl")
-                .arg("lock-session")
-                .spawn()
-                .or_else(|_| std::process::Command::new("gnome-screensaver-command").arg("--lock").spawn());
-        }
-        _ => tracing::warn!("Unknown command: {}", id),
+        "vela.settings" => &["preferences", "options"],
+        "vela.clipboard" => &["paste", "copied"],
+        "system.sleep" => &["suspend"],
+        "system.reboot" => &["reboot"],
+        "system.shutdown" => &["shutdown", "power off"],
+        _ => &[],
     }
+}
+
+/// Starts a built-in system command by its id.
+pub fn run_command(id: &str) -> Result<Child, String> {
+    let (program, argument) = match id {
+        "system.sleep" => ("systemctl", "suspend"),
+        "system.reboot" => ("systemctl", "reboot"),
+        "system.shutdown" => ("systemctl", "poweroff"),
+        "system.lock" => ("loginctl", "lock-session"),
+        _ => return Err(format!("Unknown command: {id}")),
+    };
+    Command::new(program)
+        .arg(argument)
+        .spawn()
+        .map_err(|error| format!("Could not run {program}: {error}"))
 }
