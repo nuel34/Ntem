@@ -3,6 +3,9 @@
 pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
+pub mod emoji;
+pub mod exchange_rates;
+pub mod units;
 pub mod extensions;
 pub mod file_search;
 pub mod rank;
@@ -40,6 +43,8 @@ pub enum ResultKind {
         folder: bool,
     },
     Command { id: String },
+    Emoji { text: String },
+    Window { id: String, icon: Option<String> },
     Calculation { expression: String, value: f64 },
     SystemControl { action: SystemControlAction },
     ClipboardHistory { id: u64 },

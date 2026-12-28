@@ -775,6 +775,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 
 [[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf 0.13.1",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2064,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "ntem"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2086,6 +2095,7 @@ dependencies = [
 name = "ntem-core"
 version = "0.1.0"
 dependencies = [
+ "emojis",
  "freedesktop_entry_parser",
  "fuzzy-matcher",
  "regex",

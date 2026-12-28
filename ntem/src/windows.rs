@@ -1,0 +1,224 @@
+//! Lists the open windows and switches to one. Hyprland, Sway and X11 allow
+//! this; other Wayland desktops, such as GNOME, keep it to themselves.
+
+use serde_json::Value;
+use std::{error::Error, process::Command};
+use x11rb::{
+    connection::Connection,
+    protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window as XWindow},
+    rust_connection::RustConnection,
+};
+
+#[derive(Debug, PartialEq)]
+pub struct Window {
+    pub id: String,
+    pub title: String,
+    pub app: String,
+}
+
+enum Desktop {
+    Hyprland,
+    Sway,
+    X11,
+}
+
+fn desktop() -> Option<Desktop> {
+    let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if is_set("HYPRLAND_INSTANCE_SIGNATURE") {
+        Some(Desktop::Hyprland)
+    } else if is_set("SWAYSOCK") {
+        Some(Desktop::Sway)
+    } else if is_set("DISPLAY") && !is_set("WAYLAND_DISPLAY") {
+        Some(Desktop::X11)
+    } else {
+        None
+    }
+}
+
+/// The open windows, last used first where the desktop tells.
+pub fn list() -> Result<Vec<Window>, String> {
+    let mut windows = match desktop() {
+        Some(Desktop::Hyprland) => from_hyprland(&run("hyprctl", &["clients", "-j"])?),
+        Some(Desktop::Sway) => from_sway(&run("swaymsg", &["-r", "-t", "get_tree"])?),
+        Some(Desktop::X11) => {
+            from_x11().map_err(|error| format!("Could not list the windows: {error}"))?
+        }
+        None => return Err("This desktop does not let apps see other windows".to_string()),
+    };
+    windows.retain(|window| !window.app.eq_ignore_ascii_case("ntem"));
+    Ok(windows)
+}
+
+pub fn switch_to(id: &str) -> Result<(), String> {
+    let digits = id.strip_prefix("0x").unwrap_or(id);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("That is not a window".to_string());
+    }
+    match desktop() {
+        Some(Desktop::Hyprland) => {
+            // Hyprland takes Lua or its older commands, depending on its configuration.
+            let lua = format!("hl.dsp.focus({{ window = \"address:{id}\" }})");
+            let old = format!("address:{id}");
+            if run("hyprctl", &["dispatch", &lua]).is_ok_and(|answer| answer.trim() == "ok") {
+                return Ok(());
+            }
+            let answer = run("hyprctl", &["dispatch", "focuswindow", &old])?;
+            if answer.trim() == "ok" {
+                Ok(())
+            } else {
+                Err(format!("Could not switch windows: {}", answer.trim()))
+            }
+        }
+        Some(Desktop::Sway) => run("swaymsg", &[&format!("[con_id={id}] focus")]).map(|_| ()),
+        Some(Desktop::X11) => activate_on_x11(digits)
+            .map_err(|error| format!("Could not switch windows: {error}")),
+        None => Err("This desktop does not let apps switch windows".to_string()),
+    }
+}
+
+fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
+    let output = Command::new(program)
+        .args(arguments)
+        .output()
+        .map_err(|error| format!("Could not run {program}: {error}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!("{program} did not work"))
+    }
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+fn from_hyprland(json: &str) -> Vec<Window> {
+    let mut clients: Vec<Value> = serde_json::from_str(json).unwrap_or_default();
+    clients.retain(|client| client["mapped"] == true);
+    clients.sort_by_key(|client| client["focusHistoryID"].as_i64().unwrap_or(i64::MAX));
+    clients
+        .iter()
+        .map(|client| Window {
+            id: text(&client["address"]),
+            title: text(&client["title"]),
+            app: text(&client["class"]),
+        })
+        .collect()
+}
+
+fn from_sway(json: &str) -> Vec<Window> {
+    fn collect(node: &Value, windows: &mut Vec<Window>) {
+        // Workspaces have a name too, but only windows have a process.
+        if let (true, Some(id)) = (node["pid"].is_number(), node["id"].as_u64()) {
+            let app = node["app_id"]
+                .as_str()
+                .or(node["window_properties"]["class"].as_str());
+            windows.push(Window {
+                id: id.to_string(),
+                title: text(&node["name"]),
+                app: app.unwrap_or_default().to_string(),
+            });
+        }
+        for list in ["nodes", "floating_nodes"] {
+            for child in node[list].as_array().into_iter().flatten() {
+                collect(child, windows);
+            }
+        }
+    }
+    let mut windows = Vec::new();
+    collect(&serde_json::from_str(json).unwrap_or_default(), &mut windows);
+    windows
+}
+
+fn atom(connection: &RustConnection, name: &str) -> Result<u32, Box<dyn Error>> {
+    Ok(connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
+}
+
+fn from_x11() -> Result<Vec<Window>, Box<dyn Error>> {
+    let (connection, screen) = x11rb::connect(None)?;
+    let root = connection.setup().roots[screen].root;
+    let read = |window: XWindow, property: u32| -> Result<Vec<u8>, Box<dyn Error>> {
+        let reply = connection.get_property(false, window, property, AtomEnum::ANY, 0, 1024)?;
+        Ok(reply.reply()?.value)
+    };
+    let (name, utf8_name) = (AtomEnum::WM_NAME.into(), atom(&connection, "_NET_WM_NAME")?);
+    let stacking = connection
+        .get_property(
+            false,
+            root,
+            atom(&connection, "_NET_CLIENT_LIST_STACKING")?,
+            AtomEnum::WINDOW,
+            0,
+            1024,
+        )?
+        .reply()?;
+    let ids: Vec<_> = stacking.value32().into_iter().flatten().collect();
+    let mut windows = Vec::new();
+    // The list goes from the bottom window to the top one.
+    for id in ids.into_iter().rev() {
+        // A window may close while this reads the list.
+        let Ok(mut title) = read(id, utf8_name) else { continue };
+        if title.is_empty() {
+            title = read(id, name).unwrap_or_default();
+        }
+        let class = read(id, AtomEnum::WM_CLASS.into()).unwrap_or_default();
+        let app = class.split(|byte| *byte == 0).nth(1).unwrap_or_default();
+        windows.push(Window {
+            id: format!("{id:#x}"),
+            title: String::from_utf8_lossy(&title).into_owned(),
+            app: String::from_utf8_lossy(app).into_owned(),
+        });
+    }
+    Ok(windows)
+}
+
+fn activate_on_x11(digits: &str) -> Result<(), Box<dyn Error>> {
+    let window = u32::from_str_radix(digits, 16)?;
+    let (connection, screen) = x11rb::connect(None)?;
+    let root = connection.setup().roots[screen].root;
+    let kind = atom(&connection, "_NET_ACTIVE_WINDOW")?;
+    // 2 says that a person asked for it, which window managers respect.
+    let event = ClientMessageEvent::new(32, window, kind, [2, x11rb::CURRENT_TIME, 0, 0, 0]);
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    connection.send_event(false, root, mask, event)?.check()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_window_lists() {
+        let window = |id: &str, title: &str, app: &str| Window {
+            id: id.into(),
+            title: title.into(),
+            app: app.into(),
+        };
+        let hyprland = r#"[
+            {"address":"0xb","mapped":true,"focusHistoryID":1,"title":"Notes","class":"foot"},
+            {"address":"0xc","mapped":false,"focusHistoryID":2,"title":"","class":"x"},
+            {"address":"0xa","mapped":true,"focusHistoryID":0,"title":"Page","class":"chrome"}]"#;
+        assert_eq!(
+            from_hyprland(hyprland),
+            [window("0xa", "Page", "chrome"), window("0xb", "Notes", "foot")]
+        );
+        let sway = r#"{"id":1,"name":"root","nodes":[{"id":2,"name":"1","nodes":[
+            {"id":5,"pid":9,"name":"Notes","app_id":"foot"}],"floating_nodes":[
+            {"id":6,"pid":8,"name":"Old","app_id":null,"window_properties":{"class":"XTerm"}}]}]}"#;
+        assert_eq!(from_sway(sway), [window("5", "Notes", "foot"), window("6", "Old", "XTerm")]);
+        assert!(switch_to("0xa\" })").is_err());
+    }
+
+    /// Needs an X server with a window manager and a window called "one" below
+    /// one called "two".
+    #[test]
+    #[ignore = "needs X11 windows"]
+    fn switches_on_x11() {
+        let titles = || -> Vec<_> { list().unwrap().into_iter().map(|w| w.title).collect() };
+        assert_eq!(titles(), ["two", "one"]);
+        switch_to(&list().unwrap()[1].id).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(titles(), ["one", "two"]);
+    }
+}

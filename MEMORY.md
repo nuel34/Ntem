@@ -33,6 +33,12 @@
 - In the slim bar nothing is on show, so Enter must do nothing.
 - A title bar on Omarchy comes from the hyprbars plugin, not Ntem; exempt it with the `hyprbars:no_bar` window rule.
 
+## Screens & Conversion Rules
+- Files, windows and emoji each have a screen (`VIEWS` in `Launcher.tsx`); do not mix them into the main search.
+- `windows.rs` must hide Ntem before switching, because a Hyprland rule keeps the keyboard on it.
+- `exchange_rates.rs` asks for the whole table at most once a day; never send amounts or currencies. Its source must stay named in the result.
+- The X11 window test needs two windows, "one" below "two", and a window manager, in a container.
+
 ## Clipboard & Packaging Rules
 - `ntem/src/secret_clipboard.rs` skips copies marked by password managers. Never test it on someone's real clipboard; the X11 test has its own server.
 - Files with clipboard contents are readable by their owner only.

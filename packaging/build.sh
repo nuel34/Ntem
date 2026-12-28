@@ -58,7 +58,7 @@ Priority: optional
 Architecture: $(dpkg --print-architecture)
 Maintainer: nuel34 <nuel34@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libraries, libayatana-appindicator3-1, libglib2.0-bin, xdg-utils
+Depends: $libraries, ca-certificates, curl, libayatana-appindicator3-1, libglib2.0-bin, xdg-utils
 Recommends: brightnessctl, wireplumber
 Homepage: https://github.com/nuel34/Ntem
 Description: $summary
@@ -79,7 +79,7 @@ Release: 1.fc$VERSION_ID
 Summary: $summary
 License: MIT
 URL: https://github.com/nuel34/Ntem
-Requires: libayatana-appindicator-gtk3, glib2, xdg-utils, hicolor-icon-theme
+Requires: curl, libayatana-appindicator-gtk3, glib2, xdg-utils, hicolor-icon-theme
 Recommends: brightnessctl, wireplumber
 %description
 $summary.

@@ -4,6 +4,7 @@ mod clipboard_history;
 mod desktop;
 mod instance;
 mod secret_clipboard;
+mod windows;
 mod settings;
 mod system_tray;
 
@@ -28,11 +29,12 @@ use ntem_core::{
     app_index::index_applications,
     calculator, command_palette,
     command_palette::builtin_commands,
+    exchange_rates,
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
     rank::Ranker,
     snippets::{Snippet, SnippetStore},
-    terminal,
+    terminal, units,
     usage::UsageStore,
     web_search,
     ResultItem, ResultKind,
@@ -401,8 +403,66 @@ fn search_file_contents(
 }
 
 #[tauri::command(async)]
+fn search_emoji(query: String, usage: State<'_, UsageStore>) -> Vec<ResultItem> {
+    ntem_core::emoji::search(&query, &usage.emoji(), 60)
+}
+
+#[tauri::command(async)]
+fn search_windows(
+    query: String,
+    index: State<'_, LauncherIndex>,
+) -> Result<Vec<ResultItem>, String> {
+    let applications = index
+        .applications
+        .read()
+        .map_err(|_| "Application index lock was poisoned".to_string())?;
+    // Windows name their app by its title, its command or its icon. Several apps
+    // may share an icon, so that counts least.
+    let app_of = |class: &str| {
+        let matches = applications.iter().filter_map(|item| match &item.kind {
+            ResultKind::Application { exec, icon, .. } => {
+                let program = exec.split_whitespace().next().unwrap_or_default();
+                let program = program.rsplit('/').next().unwrap_or_default();
+                let place = [&item.title, program, icon.as_deref().unwrap_or_default()]
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(class))?;
+                Some((place, item, icon))
+            }
+            _ => None,
+        });
+        matches
+            .min_by_key(|(place, ..)| *place)
+            .map(|(_, item, icon)| (item.title.clone(), icon.clone()))
+    };
+    let query = query.trim();
+    let ranker = Ranker::new(query);
+    let mut found: Vec<_> = windows::list()?
+        .into_iter()
+        .filter_map(|window| {
+            let (app, icon) = app_of(&window.app)
+                .unwrap_or_else(|| (window.app.clone(), Some(window.app.clone())));
+            let title = if window.title.is_empty() { app.clone() } else { window.title };
+            let score = if query.is_empty() {
+                None
+            } else {
+                Some(ranker.score(&title, &[app.clone(), window.app], 0.0)?)
+            };
+            let item = ResultItem {
+                title,
+                subtitle: Some(app),
+                kind: ResultKind::Window { id: window.id, icon },
+            };
+            Some((score, item))
+        })
+        .collect();
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    Ok(found.into_iter().map(|(_, item)| item).collect())
+}
+
+#[tauri::command(async)]
 fn search_results(
     query: String,
+    app: tauri::AppHandle,
     index: State<'_, LauncherIndex>,
     history: State<'_, ClipboardHistoryStore>,
     settings: State<'_, SettingsStore>,
@@ -460,6 +520,50 @@ fn search_results(
     }
 
     let mut results = Vec::new();
+    if let Some(request) = units::parse(query) {
+        let answer = match (request.convert(), request.money()) {
+            (Some((value, unit)), _) => {
+                let title = format!("{} {unit}", calculator::format_result(value));
+                Some((value, title, "Converted".to_string()))
+            }
+            (None, Some((amount, from, to))) => {
+                std::thread::sleep(TYPING_PAUSE);
+                if index.latest_query.lock().is_ok_and(|latest| *latest != query) {
+                    return Ok(Vec::new());
+                }
+                let cache = app
+                    .path()
+                    .app_cache_dir()
+                    .map_err(|error| error.to_string())?
+                    .join("exchange-rates.json");
+                exchange_rates::convert(&cache, amount, &from, &to)?.map(|(value, days)| {
+                    let age = match days {
+                        0 => String::new(),
+                        1 => ", 1 day old".to_string(),
+                        _ => format!(", {days} days old"),
+                    };
+                    // Small amounts need more than two places to say anything.
+                    let title = if value.abs() < 1.0 {
+                        format!("{} {to}", calculator::format_result(value))
+                    } else {
+                        format!("{value:.2} {to}")
+                    };
+                    (value, title, format!("{}{age}", exchange_rates::SOURCE))
+                })
+            }
+            _ => None,
+        };
+        if let Some((value, title, subtitle)) = answer {
+            results.push(ResultItem {
+                title,
+                subtitle: Some(subtitle),
+                kind: ResultKind::Calculation {
+                    expression: query.to_string(),
+                    value,
+                },
+            });
+        }
+    }
     if query.contains(['+', '-', '*', '/', '%', '(']) {
         if let Ok(value) = calculator::evaluate(query) {
             results.push(ResultItem {
@@ -720,13 +824,14 @@ fn reap_when_done(mut child: Child) {
 
 #[tauri::command]
 async fn launch_result(
+    app: tauri::AppHandle,
     item: ResultItem,
     history: State<'_, ClipboardHistoryStore>,
     usage: State<'_, UsageStore>,
     index: State<'_, LauncherIndex>,
 ) -> Result<(), String> {
     let kind = item.kind.clone();
-    open_result(item, history, index).await?;
+    open_result(&app, item, history, index).await?;
     if let Err(error) = usage.record(&kind) {
         tracing::warn!(%error, "This item will not count as recently used");
     }
@@ -769,6 +874,7 @@ async fn copy_to_clipboard(text: String) -> Result<(), String> {
 }
 
 async fn open_result(
+    app: &tauri::AppHandle,
     item: ResultItem,
     history: State<'_, ClipboardHistoryStore>,
     index: State<'_, LauncherIndex>,
@@ -794,6 +900,15 @@ async fn open_result(
                 .map_err(|error| format!("Could not launch application: {error}"))
         }
         ResultKind::File { path, .. } => open_with_desktop(path),
+        ResultKind::Emoji { text } => copy_text(text).await,
+        ResultKind::Window { id, .. } => {
+            // Ntem holds on to the keyboard while it shows, so it has to go first.
+            if let Some(window) = app.get_webview_window("main") {
+                window.hide().map_err(|error| error.to_string())?;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            windows::switch_to(&id)
+        }
         ResultKind::Web { url } => open_address(&url),
         ResultKind::Extension { id, action } => match action {
             ExtensionAction::Copy(text) => copy_text(text).await,
@@ -1158,6 +1273,8 @@ fn main() {
             delete_snippet,
             search_results,
             search_files,
+            search_emoji,
+            search_windows,
             search_file_contents,
             launch_result
         ])
