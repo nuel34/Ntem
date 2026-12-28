@@ -11,4 +11,3 @@ walkdir = { workspace = true }
 freedesktop_entry_parser = { workspace = true }
 xdg = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true }

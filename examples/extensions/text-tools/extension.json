@@ -1,0 +1,6 @@
+{
+  "name": "Text tools",
+  "keyword": "text",
+  "description": "Change the case of some text, encode it, or count it",
+  "command": ["python3", "text_tools.py"]
+}

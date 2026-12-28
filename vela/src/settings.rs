@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
+use vela_core::web_search::{self, WebShortcut};
 use vela_hotkey::HotkeyBinding;
 
 const SETTINGS_VERSION: u32 = 1;
@@ -22,6 +23,26 @@ pub struct AppSettings {
     pub theme: ThemePreference,
     #[serde(default)]
     pub clipboard_history: ClipboardHistorySettings,
+    #[serde(default = "default_search_files")]
+    pub search_files: bool,
+    #[serde(default)]
+    pub layout: Layout,
+    #[serde(default = "web_search::default_shortcuts")]
+    pub web_shortcuts: Vec<WebShortcut>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// A slim bar that grows once there is something to show.
+    #[default]
+    Compact,
+    /// Always the full window.
+    Normal,
+}
+
+fn default_search_files() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -32,6 +53,9 @@ impl Default for AppSettings {
             hotkey: HotkeyPreference::default(),
             theme: ThemePreference::default(),
             clipboard_history: ClipboardHistorySettings::default(),
+            search_files: default_search_files(),
+            layout: Layout::default(),
+            web_shortcuts: web_search::default_shortcuts(),
         }
     }
 }
@@ -67,6 +91,7 @@ impl AppSettings {
         }
 
         self.hotkey.to_binding()?;
+        web_search::validate(&self.web_shortcuts)?;
         self.clipboard_history.validate()
     }
 }

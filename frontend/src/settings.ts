@@ -1,4 +1,6 @@
 export type ThemePreference = "system" | "light" | "dark";
+export type Layout = "compact" | "normal";
+export type WebShortcut = { keyword: string; name: string; url: string };
 export type HotkeyModifier = "super" | "ctrl" | "alt" | "shift";
 export type ClipboardRetentionDays = 1 | 7 | 30 | null;
 export type ClipboardMaxItems = 100 | 500 | 1000 | null;
@@ -16,21 +18,9 @@ export type AppSettings = {
     retentionDays: ClipboardRetentionDays;
     maxItems: ClipboardMaxItems;
   };
-};
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  version: 1,
-  onboardingComplete: false,
-  hotkey: {
-    modifiers: ["super"],
-    key: "Space",
-  },
-  theme: "system",
-  clipboardHistory: {
-    captureEnabled: true,
-    retentionDays: 7,
-    maxItems: 500,
-  },
+  searchFiles: boolean;
+  layout: Layout;
+  webShortcuts: WebShortcut[];
 };
 
 const supportedKeys = new Set([

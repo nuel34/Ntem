@@ -9,7 +9,8 @@
 
 ## Features
 
-- **App Launcher** — indexes all installed applications from XDG data directories (`.desktop` files), letting you launch any app instantly with fuzzy search.
+- **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
+- **File search** — finds files and folders in your home folder by name as you type, or with `file report`. Hidden and generated folders are left out. It can be turned off in Settings.
 - **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
 - **Built-in Command Palette** — quick access to system commands:
   - 💤 Sleep (suspend)
@@ -18,9 +19,12 @@
   - 🔒 Lock Screen
 - **Hotkey Trigger** — open Vela from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
 - **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
-- **Search-first UI** — a compact search bar expands to show matching results as you type, with no logo or Quick AI action; supports system, light, and dark themes.
-- **First-run onboarding** — choose the global launcher shortcut and theme before opening the search bar; these preferences can be changed later in Settings.
-- **Settings** — the TypeScript interface edits preferences, while the Rust host validates and persists them in the user's application config directory.
+- **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
+- **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
+- **Extensions** — add results from your own programs, in any language. See [Writing a Vela extension](docs/extensions.md).
+- **Themes** — light, dark, or matching the desktop. On Omarchy, Vela takes on the colours of the current theme.
+- **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
+- **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings.
 
 ---
@@ -105,6 +109,10 @@ On Hyprland (Lua configuration):
 
 ```lua
 hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("vela --toggle"))
+-- Keeps the keyboard on Vela when the mouse passes over another window.
+hl.window_rule({ match = { class = "^vela$" }, stay_focused = true })
+-- Vela draws its own edge, and is see-through below the compact bar.
+hl.window_rule({ match = { class = "^vela$" }, border_size = 0, no_shadow = true, no_blur = true })
 ```
 
 ---
@@ -127,7 +135,7 @@ Vela/
 │       ├── app_index.rs        # XDG .desktop file indexer
 │       ├── calculator.rs      # Inline arithmetic evaluation
 │       ├── command_palette.rs  # Built-in system commands
-│       ├── file_search.rs      # Fuzzy file search
+│       ├── file_search.rs      # In-memory file name search
 │       └── system_control.rs  # Brightness and volume controls
 ├── vela-hotkey/        # Library — global keyboard hotkey listener
 │   └── src/lib.rs
@@ -160,15 +168,15 @@ Vela/
 ## Roadmap
 
 - [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
-- [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
+- [x] **Extensions** — results from your own programs ([guide](docs/extensions.md))
 - [x] **Clipboard History** — searchable text, rich text, image, and file-reference history, persisted across sessions with configurable retention and size limits
-- [ ] **Snippet Manager** — text snippets with keyword triggers
+- [x] **Snippet Manager** — text snippets with keyword triggers
 - [x] **Calculator** — inline arithmetic evaluation in the search results
-- [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
-- [ ] **Frecency ranking** — weight results by frequency + recency of launches
+- [x] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
+- [x] **Frecency ranking** — weight results by frequency + recency of launches
 - [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
-- [ ] **XDG portal global shortcuts** — integrate with desktop shortcut portals where supported, reducing direct `/dev/input` access requirements
+- [x] **XDG portal global shortcuts** — integrate with desktop shortcut portals where supported, reducing direct `/dev/input` access requirements
 
 ---
 

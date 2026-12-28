@@ -1,0 +1,99 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { AppSettings } from "./settings";
+
+export type ResultKind =
+  | {
+      Application: {
+        exec: string;
+        icon: string | null;
+        terminal: boolean;
+        keywords: string[];
+      };
+    }
+  | { File: { path: string } }
+  | { Command: { id: string } }
+  | { Calculation: { expression: string; value: number } }
+  | {
+      SystemControl: {
+        action: { control: "Brightness" | "Volume"; percentage: number };
+      };
+    }
+  | { ClipboardHistory: { id: number } }
+  | { Web: { url: string } }
+  | {
+      Extension: {
+        id: string;
+        action: { open: string } | { copy: string } | { run: string[] };
+      };
+    }
+  | { Snippet: { id: number; keyword: string; content: string } };
+
+export type ResultItem = {
+  title: string;
+  subtitle: string | null;
+  kind: ResultKind;
+};
+
+export type Snippet = {
+  id: number;
+  title: string;
+  keyword: string;
+  content: string;
+  updatedAt: number;
+};
+
+export type Palette = {
+  background: string;
+  foreground: string;
+  accent: string;
+  dark: boolean;
+};
+
+export type Extensions = {
+  extensions: Array<{ id: string; name: string; keyword: string; description: string }>;
+  problems: Array<[string, string]>;
+};
+
+export type HotkeyStatus =
+  | "initializing"
+  | "portal_active"
+  | "active"
+  | "permission_denied"
+  | "no_devices";
+
+export const api = {
+  settings: () => invoke<AppSettings>("get_settings"),
+  saveSettings: (settings: AppSettings) => invoke("save_settings", { settings }),
+  hotkeyStatus: () => invoke<HotkeyStatus>("get_hotkey_status"),
+  palette: () => invoke<Palette | null>("desktop_palette"),
+  autostart: () => invoke<boolean>("get_autostart"),
+  setAutostart: (enabled: boolean) => invoke("set_autostart", { enabled }),
+  clipboardCount: () => invoke<number>("clipboard_history_count"),
+  clearClipboard: () => invoke("clear_clipboard_history"),
+  clearRecent: () => invoke("clear_recent_items"),
+  extensions: () => invoke<Extensions>("list_extensions"),
+  openExtensionsFolder: () => invoke("open_extensions_folder"),
+  copy: (text: string) => invoke("copy_to_clipboard", { text }),
+  snippets: () => invoke<Snippet[]>("list_snippets"),
+  saveSnippet: (snippet: {
+    id: number | null;
+    title: string;
+    keyword: string;
+    content: string;
+  }) => invoke<Snippet>("save_snippet", snippet),
+  deleteSnippet: (id: number) => invoke("delete_snippet", { id }),
+  search: (query: string) => invoke<ResultItem[]>("search_results", { query }),
+  launch: (item: ResultItem) => invoke("launch_result", { item }),
+};
+
+const icons = new Map<string, Promise<string | null>>();
+
+/** An app's icon, asked for once and then remembered. */
+export function appIcon(name: string) {
+  let icon = icons.get(name);
+  if (!icon) {
+    icon = invoke<string | null>("app_icon", { name }).catch(() => null);
+    icons.set(name, icon);
+  }
+  return icon;
+}

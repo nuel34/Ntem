@@ -54,6 +54,11 @@ pub fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
 
 pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
+        // Wayland desktops may refuse to focus a window that is already open,
+        // but focus one that has just appeared.
+        if window.is_visible().unwrap_or(false) && !window.is_focused().unwrap_or(true) {
+            let _ = window.hide();
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
