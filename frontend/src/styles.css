@@ -134,6 +134,30 @@ textarea::placeholder {
   color: var(--muted);
   opacity: 1;
 }
+/* The window stays the same size, as desktops move a window that changes it. */
+main:has(.collapsed) {
+  height: 60px;
+}
+.search.collapsed {
+  flex: 1;
+  border-bottom: 0;
+}
+.search-settings {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-right: -8px;
+  padding: 0;
+  border-radius: 7px;
+}
+.search-settings:hover {
+  color: var(--fg);
+  background: var(--raised);
+}
+[hidden] {
+  display: none !important;
+}
 .results {
   flex: 1;
   min-height: 0;
@@ -309,8 +333,8 @@ button.hint:hover {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  min-height: 58px;
-  padding: 10px 0;
+  min-height: 52px;
+  padding: 7px 0;
 }
 .row + .row {
   border-top: 1px solid var(--line);
@@ -336,6 +360,17 @@ button.hint:hover {
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
+}
+.intro {
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.intro code {
+  color: var(--fg);
+}
+.row p.error {
+  color: var(--danger);
 }
 .one-line {
   overflow: hidden;
@@ -447,22 +482,22 @@ button.hint:hover {
   padding-top: 8px;
   color: var(--muted);
 }
-.snippet-form {
+.form {
   display: grid;
   grid-template-columns: 2fr 1fr;
   gap: 14px;
   padding-top: 8px;
 }
-.snippet-form label {
+.form label {
   display: grid;
   gap: 6px;
   font-size: 13px;
 }
-.snippet-form .wide {
+.form .wide {
   grid-column: 1 / -1;
 }
-.snippet-form input,
-.snippet-form textarea {
+.form input,
+.form textarea {
   width: 100%;
   padding: 7px 10px;
   font-size: 14px;

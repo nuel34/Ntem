@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Snippet } from "./api";
+import { api, type Extensions, type Snippet } from "./api";
 import {
   AutostartSetting,
   Choice,
   ClipboardSwitch,
   ConfirmButton,
+  LayoutSetting,
   Row,
   ShortcutSetting,
   Switch,
@@ -12,14 +13,16 @@ import {
   type SettingsProps,
 } from "./controls";
 import Icon, { type IconName } from "./Icon";
-import type { ClipboardMaxItems, ClipboardRetentionDays } from "./settings";
+import type { ClipboardMaxItems, ClipboardRetentionDays, WebShortcut } from "./settings";
 
-type Page = "general" | "clipboard" | "snippets" | "keys";
+type Page = "general" | "clipboard" | "snippets" | "web" | "extensions" | "keys";
 
 const PAGES: Array<[Page, string, IconName]> = [
   ["general", "General", "settings"],
   ["clipboard", "Clipboard", "clipboard"],
   ["snippets", "Snippets", "snippet"],
+  ["web", "Web search", "web"],
+  ["extensions", "Extensions", "extension"],
   ["keys", "Keys", "keyboard"],
 ];
 
@@ -29,12 +32,13 @@ function GeneralPage(props: SettingsProps) {
     <>
       <ShortcutSetting {...props} />
       <AutostartSetting onError={props.onError} />
+      <LayoutSetting {...props} />
       <ThemeSetting {...props} />
       <Row detail="Looks through names in your home folder." title="Find files">
         <Switch
           checked={props.settings.searchFiles}
           label="Find files"
-          onChange={(searchFiles) => props.onChange({ searchFiles })}
+          onChange={(searchFiles) => void props.onChange({ searchFiles })}
         />
       </Row>
       <Row
@@ -72,7 +76,7 @@ function ClipboardPage(props: SettingsProps) {
         <Choice<ClipboardRetentionDays>
           label="Delete after"
           onChange={(retentionDays) =>
-            props.onChange({ clipboardHistory: { ...history, retentionDays } })
+            void props.onChange({ clipboardHistory: { ...history, retentionDays } })
           }
           options={[
             [1, "1 day"],
@@ -87,7 +91,7 @@ function ClipboardPage(props: SettingsProps) {
         <Choice<ClipboardMaxItems>
           label="Keep at most"
           onChange={(maxItems) =>
-            props.onChange({ clipboardHistory: { ...history, maxItems } })
+            void props.onChange({ clipboardHistory: { ...history, maxItems } })
           }
           options={[
             [100, "100"],
@@ -149,7 +153,7 @@ function SnippetsPage({ onError }: { onError: (message: string) => void }) {
     const set = (change: Partial<Draft>) => setDraft({ ...draft, ...change });
     return (
       <form
-        className="snippet-form"
+        className="form"
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
           event.preventDefault();
@@ -250,6 +254,185 @@ function SnippetsPage({ onError }: { onError: (message: string) => void }) {
   );
 }
 
+type WebDraft = WebShortcut & { index: number | null };
+
+function WebPage({ settings, onChange }: SettingsProps) {
+  const [draft, setDraft] = useState<WebDraft | null>(null);
+  const shortcuts = settings.webShortcuts;
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!draft) return;
+    const next: WebShortcut = {
+      keyword: draft.keyword.trim(),
+      name: draft.name.trim(),
+      url: draft.url.trim(),
+    };
+    const webShortcuts =
+      draft.index === null
+        ? [...shortcuts, next]
+        : shortcuts.map((shortcut, index) => (index === draft.index ? next : shortcut));
+    if (await onChange({ webShortcuts })) setDraft(null);
+  }
+
+  if (draft) {
+    const set = (change: Partial<WebDraft>) => setDraft({ ...draft, ...change });
+    return (
+      <form
+        className="form"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setDraft(null);
+        }}
+        onSubmit={(event) => void save(event)}
+      >
+        <label>
+          Name
+          <input
+            autoFocus
+            onChange={(event) => set({ name: event.target.value })}
+            placeholder="Arch Wiki"
+            required
+            value={draft.name}
+          />
+        </label>
+        <label>
+          Keyword
+          <input
+            onChange={(event) => set({ keyword: event.target.value })}
+            placeholder="aw"
+            required
+            value={draft.keyword}
+          />
+        </label>
+        <label className="wide">
+          Address, with %s where the search goes
+          <input
+            onChange={(event) => set({ url: event.target.value })}
+            placeholder="https://wiki.archlinux.org/index.php?search=%s"
+            required
+            value={draft.url}
+          />
+        </label>
+        <div className="wide actions">
+          <button className="button" onClick={() => setDraft(null)} type="button">
+            Cancel
+          </button>
+          <button className="button primary" type="submit">
+            Save shortcut
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <>
+      <p className="intro">
+        Type a keyword and what to look for, such as <code>g cats</code>. The first one is also
+        offered when nothing else matches.
+      </p>
+      {shortcuts.map((shortcut, index) => (
+        <div className="row" key={shortcut.keyword}>
+          <div>
+            <h3>
+              {shortcut.name} <code>{shortcut.keyword}</code>
+            </h3>
+            <p className="one-line">{shortcut.url}</p>
+          </div>
+          <div className="row-control">
+            <button
+              className="button"
+              onClick={() => setDraft({ ...shortcut, index })}
+              type="button"
+            >
+              Edit
+            </button>
+            <ConfirmButton
+              onConfirm={() =>
+                void onChange({ webShortcuts: shortcuts.filter((_, at) => at !== index) })
+              }
+              question="Delete it?"
+            >
+              Delete
+            </ConfirmButton>
+          </div>
+        </div>
+      ))}
+      <div className="actions">
+        <button
+          className="button primary"
+          onClick={() => setDraft({ index: null, keyword: "", name: "", url: "" })}
+          type="button"
+        >
+          Add a shortcut
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ExtensionsPage({ onError }: { onError: (message: string) => void }) {
+  const [loaded, setLoaded] = useState<Extensions | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      void api.extensions().then(
+        (next) => {
+          if (!cancelled) setLoaded(next);
+        },
+        (reason: unknown) => onError(String(reason)),
+      );
+    load();
+    // New folders are picked up when the window gets the focus back.
+    const timer = window.setInterval(load, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <>
+      <p className="intro">
+        Small programs that add their own results. They have the same access as any app you run,
+        so only add ones you trust.
+      </p>
+      {loaded?.extensions.map((extension) => (
+        <div className="row" key={extension.id}>
+          <div>
+            <h3>
+              {extension.name} <code>{extension.keyword}</code>
+            </h3>
+            {extension.description && <p>{extension.description}</p>}
+          </div>
+        </div>
+      ))}
+      {loaded?.problems.map(([id, reason]) => (
+        <div className="row" key={id}>
+          <div>
+            <h3>{id}</h3>
+            <p className="error">{reason}</p>
+          </div>
+        </div>
+      ))}
+      <div className="actions">
+        <button
+          className="button"
+          onClick={() =>
+            api.openExtensionsFolder().catch((reason: unknown) => onError(String(reason)))
+          }
+          type="button"
+        >
+          Open extensions folder
+        </button>
+      </div>
+    </>
+  );
+}
+
 const KEYS: Array<[string, string]> = [
   ["Move through the results", "↑ ↓"],
   ["Open or copy the selected result", "Enter"],
@@ -260,6 +443,7 @@ const COMMANDS: Array<[string, string]> = [
   ["Something you copied", "clipboard invoice"],
   ["A saved snippet", "snippets sig"],
   ["A file or folder", "file report"],
+  ["A web search", "g cats"],
   ["A sum", "24 * 16"],
   ["Volume", "volume 60%"],
   ["Screen brightness", "brightness 40%"],
@@ -338,6 +522,8 @@ export default function Settings(props: SettingsProps & { error: string; onClose
         {page === "general" && <GeneralPage {...props} />}
         {page === "clipboard" && <ClipboardPage {...props} />}
         {page === "snippets" && <SnippetsPage onError={props.onError} />}
+        {page === "web" && <WebPage {...props} />}
+        {page === "extensions" && <ExtensionsPage onError={props.onError} />}
         {page === "keys" && <KeysPage />}
       </section>
     </div>

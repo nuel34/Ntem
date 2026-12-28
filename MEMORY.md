@@ -14,9 +14,9 @@
 ## Current Branch & Status
 - **Branch**: `feat/snippets-and-portal-shortcuts` (created from `fix/linux-keybindings`; uncommitted working-tree changes ready to commit & push).
 - **Remaining Roadmap Features** (from `README.md`):
-  - [ ] Extensions API (plugin system for custom result providers)
+  - [x] Extensions (`vela-core/src/extensions.rs`, `docs/extensions.md`)
   - [x] Snippet Manager (text snippets with keyword triggers)
-  - [ ] Web shortcuts (`g <query>`, `yt <query>`, etc.)
+  - [x] Web shortcuts (`vela-core/src/web_search.rs`)
   - [x] Frecency ranking (`vela-core/src/usage.rs`, `rank.rs`)
   - [x] XDG portal global shortcuts (reduce `/dev/input` permission requirements)
   - [x] File search (`vela-core/src/file_search.rs`), kept in memory and read again at most every 2 minutes
@@ -26,7 +26,8 @@
 - `Terminal=true` apps run through `vela-core/src/terminal.rs` (`xdg-terminal-exec` first).
 - The index is refreshed in the background each time the window gains focus.
 - Known problem on Hyprland (Omarchy, 2026-12-28): the portal's `BindShortcuts` fails and `/dev/input` is not readable, so the built-in global shortcut does not work. Bind `vela --toggle` instead (`vela/src/instance.rs`). `Super+Space` is Omarchy's own menu.
-- The window is always 760x480. Hyprland ignores a floating window that asks to shrink, so do not resize it.
+- The window is always 760x480; the slim bar leaves the rest see-through. Do not resize it: Hyprland re-centres a window that changes size, so the search box would jump, and ignores one that asks to shrink.
+- In the slim bar nothing is on show, so Enter must do nothing.
 - A title bar on Omarchy comes from the hyprbars plugin, not Vela; exempt it with the `hyprbars:no_bar` window rule.
 
 ## Interface Rules

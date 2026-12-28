@@ -5,12 +5,14 @@ import {
   isSupportedHotkeyKey,
   type AppSettings,
   type HotkeyModifier,
+  type Layout,
   type ThemePreference,
 } from "./settings";
 
 export type SettingsProps = {
   settings: AppSettings;
-  onChange: (change: Partial<AppSettings>) => void;
+  /** Saves the change; false means it was refused and undone. */
+  onChange: (change: Partial<AppSettings>) => Promise<boolean>;
   onError: (message: string) => void;
 };
 
@@ -155,7 +157,7 @@ function ShortcutRecorder({ settings, onChange }: SettingsProps) {
       setMessage("Hold Super, Ctrl, Alt or Shift as well.");
       return;
     }
-    onChange({ hotkey: { modifiers, key: event.code } });
+    void onChange({ hotkey: { modifiers, key: event.code } });
     setRecording(false);
     setMessage("");
   }
@@ -217,12 +219,35 @@ export function ShortcutSetting(props: SettingsProps) {
   );
 }
 
+export function LayoutSetting({ settings, onChange }: SettingsProps) {
+  return (
+    <Row
+      detail={
+        settings.layout === "compact"
+          ? "A slim bar that grows as you type."
+          : "The full window, with recent items."
+      }
+      title="Layout"
+    >
+      <Choice<Layout>
+        label="Layout"
+        onChange={(layout) => void onChange({ layout })}
+        options={[
+          ["compact", "Compact"],
+          ["normal", "Normal"],
+        ]}
+        value={settings.layout}
+      />
+    </Row>
+  );
+}
+
 export function ThemeSetting({ settings, onChange }: SettingsProps) {
   return (
     <Row title="Theme">
       <Choice<ThemePreference>
         label="Theme"
-        onChange={(theme) => onChange({ theme })}
+        onChange={(theme) => void onChange({ theme })}
         options={[
           ["system", "Match desktop"],
           ["dark", "Dark"],
@@ -267,7 +292,7 @@ export function ClipboardSwitch({ settings, onChange }: SettingsProps) {
         checked={history.captureEnabled}
         label="Keep clipboard history"
         onChange={(captureEnabled) =>
-          onChange({ clipboardHistory: { ...history, captureEnabled } })
+          void onChange({ clipboardHistory: { ...history, captureEnabled } })
         }
       />
     </Row>

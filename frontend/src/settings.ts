@@ -1,4 +1,6 @@
 export type ThemePreference = "system" | "light" | "dark";
+export type Layout = "compact" | "normal";
+export type WebShortcut = { keyword: string; name: string; url: string };
 export type HotkeyModifier = "super" | "ctrl" | "alt" | "shift";
 export type ClipboardRetentionDays = 1 | 7 | 30 | null;
 export type ClipboardMaxItems = 100 | 500 | 1000 | null;
@@ -17,6 +19,8 @@ export type AppSettings = {
     maxItems: ClipboardMaxItems;
   };
   searchFiles: boolean;
+  layout: Layout;
+  webShortcuts: WebShortcut[];
 };
 
 const supportedKeys = new Set([

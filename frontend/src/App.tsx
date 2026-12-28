@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Palette } from "./api";
 import {
   AutostartSetting,
   ClipboardSwitch,
+  LayoutSetting,
   ShortcutSetting,
   ThemeSetting,
   type SettingsProps,
@@ -25,6 +27,7 @@ function Welcome(props: SettingsProps & { error: string; onDone: () => void }) {
         <ShortcutSetting {...props} />
         <AutostartSetting onError={props.onError} />
         <ClipboardSwitch {...props} />
+        <LayoutSetting {...props} />
         <ThemeSetting {...props} />
       </div>
       <div className="actions">
@@ -49,6 +52,17 @@ export default function App() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    // The window keeps its size around the slim bar; a click on the empty part closes it.
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.target instanceof Element && !event.target.closest("main")) {
+        void getCurrentWindow().hide();
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    return () => window.removeEventListener("mousedown", onMouseDown);
+  }, []);
+
+  useEffect(() => {
     api.settings().then(setSettings, (reason: unknown) => setError(String(reason)));
     // Read again each time Vela is shown, as the desktop theme may have changed.
     const readPalette = () => void api.palette().then(setPalette, () => setPalette(null));
@@ -64,15 +78,17 @@ export default function App() {
   const closeSettings = useCallback(() => setInSettings(false), []);
 
   async function change(changes: Partial<AppSettings>) {
-    if (!settings) return;
+    if (!settings) return false;
     const next = { ...settings, ...changes };
     setSettings(next);
     try {
       await api.saveSettings(next);
       setError("");
+      return true;
     } catch (reason) {
       setSettings(settings);
-      setError(`Could not save that change: ${String(reason)}`);
+      setError(`Could not save that change. ${String(reason)}`);
+      return false;
     }
   }
 
@@ -89,7 +105,7 @@ export default function App() {
     : undefined;
   const shared = {
     error,
-    onChange: (changes: Partial<AppSettings>) => void change(changes),
+    onChange: change,
     onError: setError,
   };
 
@@ -110,7 +126,7 @@ export default function App() {
       ) : inSettings ? (
         <Settings {...shared} onClose={closeSettings} settings={settings} />
       ) : (
-        <Launcher onOpenSettings={openSettings} />
+        <Launcher compact={settings.layout === "compact"} onOpenSettings={openSettings} />
       )}
     </main>
   );

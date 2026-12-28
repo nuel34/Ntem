@@ -19,6 +19,13 @@ export type ResultKind =
       };
     }
   | { ClipboardHistory: { id: number } }
+  | { Web: { url: string } }
+  | {
+      Extension: {
+        id: string;
+        action: { open: string } | { copy: string } | { run: string[] };
+      };
+    }
   | { Snippet: { id: number; keyword: string; content: string } };
 
 export type ResultItem = {
@@ -42,6 +49,11 @@ export type Palette = {
   dark: boolean;
 };
 
+export type Extensions = {
+  extensions: Array<{ id: string; name: string; keyword: string; description: string }>;
+  problems: Array<[string, string]>;
+};
+
 export type HotkeyStatus =
   | "initializing"
   | "portal_active"
@@ -59,6 +71,8 @@ export const api = {
   clipboardCount: () => invoke<number>("clipboard_history_count"),
   clearClipboard: () => invoke("clear_clipboard_history"),
   clearRecent: () => invoke("clear_recent_items"),
+  extensions: () => invoke<Extensions>("list_extensions"),
+  openExtensionsFolder: () => invoke("open_extensions_folder"),
   copy: (text: string) => invoke("copy_to_clipboard", { text }),
   snippets: () => invoke<Snippet[]>("list_snippets"),
   saveSnippet: (snippet: {

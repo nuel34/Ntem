@@ -31,12 +31,22 @@ function describe({ kind }: ResultItem): Description {
   if ("ClipboardHistory" in kind) {
     return { icon: "clipboard", label: "Copied", action: "Copy again" };
   }
+  if ("Web" in kind) return { icon: "web", label: "Web", action: "Search" };
+  if ("Extension" in kind) {
+    const { action } = kind.Extension;
+    return {
+      icon: "extension",
+      label: "Extension",
+      action: "copy" in action ? "Copy" : "open" in action ? "Open" : "Run",
+    };
+  }
   if ("Snippet" in kind) return { icon: "snippet", label: "Snippet", action: "Copy text" };
   if ("SystemControl" in kind) {
     const brightness = kind.SystemControl.action.control === "Brightness";
     return { icon: brightness ? "sun" : "volume", label: "System", action: "Apply" };
   }
   const id = kind.Command.id;
+  if (id.startsWith("type:")) return { icon: "keyboard", label: "Keyword", action: "Use" };
   const own = id.startsWith("vela.");
   return {
     icon: COMMAND_ICONS[id] ?? "app",
@@ -76,7 +86,13 @@ function ResultIcon({ item, fallback }: { item: ResultItem; fallback: IconName }
   );
 }
 
-export default function Launcher({ onOpenSettings }: { onOpenSettings: () => void }) {
+export default function Launcher({
+  compact,
+  onOpenSettings,
+}: {
+  compact: boolean;
+  onOpenSettings: () => void;
+}) {
   const [query, setQuery] = useState("");
   // The query travels with its results, so Enter never acts on an older list.
   const [found, setFound] = useState<{ query: string; items: ResultItem[] } | null>(null);
@@ -84,6 +100,9 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [shown, setShown] = useState(0);
+  // Whether the slim bar was opened without typing, to look at recent items.
+  const [browsing, setBrowsing] = useState(false);
+  const collapsed = compact && !query.trim() && !browsing;
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const items = found?.items ?? [];
@@ -158,10 +177,12 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
       const id = commandId(item);
       if (id === "vela.settings") return onOpenSettings();
       if (id === "vela.clipboard") return changeQuery("clipboard ");
+      if (id.startsWith("type:")) return changeQuery(id.slice(5));
       if (id === "vela.snippets") return changeQuery("snippets ");
       try {
         await api.launch(item);
         changeQuery("");
+        setBrowsing(false);
         await getCurrentWindow().hide();
       } catch (reason) {
         setError(String(reason));
@@ -179,6 +200,8 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
   }
 
   async function chooseCurrent() {
+    // Nothing is on show in the slim bar, so there is nothing to choose.
+    if (collapsed) return;
     if (found?.query === query) {
       if (current) choose(current);
       return;
@@ -202,7 +225,8 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
     if (event.nativeEvent.isComposing) return;
     const move = (step: number) => {
       event.preventDefault();
-      if (items.length > 0) select((selected + step + items.length) % items.length);
+      if (collapsed) setBrowsing(true);
+      else if (items.length > 0) select((selected + step + items.length) % items.length);
     };
     if (event.key === "ArrowDown") move(1);
     else if (event.key === "ArrowUp") move(-1);
@@ -213,6 +237,7 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
       event.preventDefault();
       if (confirming) setConfirming(false);
       else if (query) changeQuery("");
+      else if (compact && browsing) setBrowsing(false);
       else void getCurrentWindow().hide();
     } else if (event.key === "," && event.ctrlKey) {
       event.preventDefault();
@@ -229,25 +254,36 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
 
   return (
     <>
-      <div className="search">
+      <div className={collapsed ? "search collapsed" : "search"}>
         <Icon name="search" />
         <input
           ref={inputRef}
           aria-activedescendant={current ? `result-${selected}` : undefined}
           aria-controls="results"
-          aria-expanded="true"
+          aria-expanded={!collapsed}
           aria-label="Search"
           autoComplete="off"
           onChange={(event) => changeQuery(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="Search apps, files and commands"
+          placeholder={(collapsed && error) || "Search apps, files and commands"}
           role="combobox"
           spellCheck={false}
           value={query}
         />
+        {collapsed && (
+          <button
+            aria-label="Settings"
+            className="search-settings"
+            onClick={onOpenSettings}
+            title="Settings (Ctrl+,)"
+            type="button"
+          >
+            <Icon name="settings" />
+          </button>
+        )}
       </div>
 
-      <div className="results" id="results" ref={listRef} role="listbox">
+      <div className="results" hidden={collapsed} id="results" ref={listRef} role="listbox">
         {items.map((item, index) => {
           const { icon, label } = describe(item);
           const title = heading(item);
@@ -305,7 +341,7 @@ export default function Launcher({ onOpenSettings }: { onOpenSettings: () => voi
         )}
       </div>
 
-      <footer className="bar">
+      <footer className="bar" hidden={collapsed}>
         <span className={error ? "bar-message error" : "bar-message"} role="status">
           {error || (confirming && NEEDS_CONFIRMATION[commandId(current)]) || ""}
         </span>

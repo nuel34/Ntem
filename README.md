@@ -19,7 +19,9 @@
   - 🔒 Lock Screen
 - **Hotkey Trigger** — open Vela from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
 - **System Tray** — access Vela from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Vela because the window backend cannot reliably hide and restore windows.
-- **Search-first UI** — opens on your recent apps, with everything reachable from the keyboard. Restarting and shutting down ask for a second Enter.
+- **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
+- **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
+- **Extensions** — add results from your own programs, in any language. See [Writing a Vela extension](docs/extensions.md).
 - **Themes** — light, dark, or matching the desktop. On Omarchy, Vela takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
@@ -109,6 +111,8 @@ On Hyprland (Lua configuration):
 hl.bind("SUPER + ALT + V", hl.dsp.exec_cmd("vela --toggle"))
 -- Keeps the keyboard on Vela when the mouse passes over another window.
 hl.window_rule({ match = { class = "^vela$" }, stay_focused = true })
+-- Vela draws its own edge, and is see-through below the compact bar.
+hl.window_rule({ match = { class = "^vela$" }, border_size = 0, no_shadow = true, no_blur = true })
 ```
 
 ---
@@ -164,11 +168,11 @@ Vela/
 ## Roadmap
 
 - [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
-- [ ] **Extensions API** — plugin system for custom result providers (similar to Raycast extensions)
+- [x] **Extensions** — results from your own programs ([guide](docs/extensions.md))
 - [x] **Clipboard History** — searchable text, rich text, image, and file-reference history, persisted across sessions with configurable retention and size limits
 - [x] **Snippet Manager** — text snippets with keyword triggers
 - [x] **Calculator** — inline arithmetic evaluation in the search results
-- [ ] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
+- [x] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [x] **Frecency ranking** — weight results by frequency + recency of launches
 - [x] **System tray integration** — tray menu to show Vela or quit; on X11, window close hides to tray when available
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search

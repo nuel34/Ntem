@@ -27,14 +27,20 @@ use vela_core::{
     app_index::index_applications,
     calculator, command_palette,
     command_palette::builtin_commands,
+    extensions::{self, ExtensionAction},
     file_search::{index_files, search_files, FileEntry},
     rank::Ranker,
     snippets::{Snippet, SnippetStore},
     terminal,
     usage::UsageStore,
+    web_search,
     ResultItem, ResultKind,
 };
 
+/// Long enough for a small program that asks a website.
+const EXTENSION_TIMEOUT: Duration = Duration::from_secs(3);
+/// Extensions wait for a pause in typing, so they don't start for every letter.
+const TYPING_PAUSE: Duration = Duration::from_millis(120);
 /// How long the list of files may be out of date before it is read again.
 const FILES_MAX_AGE: Duration = Duration::from_secs(120);
 
@@ -43,6 +49,8 @@ struct LauncherIndex {
     commands: Vec<ResultItem>,
     files: RwLock<Vec<FileEntry>>,
     files_read_at: Mutex<Option<Instant>>,
+    extensions: RwLock<extensions::Loaded>,
+    latest_query: Mutex<String>,
     refreshing: AtomicBool,
 }
 
@@ -63,6 +71,15 @@ fn refresh_index(app: &tauri::AppHandle) {
         match index.applications.write() {
             Ok(mut current) => *current = applications,
             Err(_) => tracing::error!("Application index lock was poisoned"),
+        }
+        if let Ok(folder) = extensions_folder(&app) {
+            let loaded = extensions::load(&folder);
+            for (id, reason) in &loaded.problems {
+                tracing::warn!(id, reason, "Extension not loaded");
+            }
+            if let Ok(mut current) = index.extensions.write() {
+                *current = loaded;
+            }
         }
         let search_files = app
             .state::<SettingsStore>()
@@ -95,6 +112,30 @@ fn refresh_files(index: &LauncherIndex, enabled: bool) {
     if let Ok(mut current) = index.files.write() {
         *current = files;
     }
+}
+
+fn extensions_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("extensions"))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_extensions(index: State<'_, LauncherIndex>) -> Result<extensions::Loaded, String> {
+    index
+        .extensions
+        .read()
+        .map(|loaded| loaded.clone())
+        .map_err(|_| "Extension lock was poisoned".to_string())
+}
+
+#[tauri::command(async)]
+fn open_extensions_folder(app: tauri::AppHandle) -> Result<(), String> {
+    let folder = extensions_folder(&app)?;
+    std::fs::create_dir_all(&folder)
+        .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
+    open_with_desktop(folder)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -256,6 +297,9 @@ fn search_results(
         return home_results(&index, &usage);
     }
     let settings = settings.get()?;
+    if let Ok(mut latest) = index.latest_query.lock() {
+        *latest = query.to_string();
+    }
 
     if let Some(filter) = after_prefix(query, &["clipboard"]) {
         let filter = if filter.eq_ignore_ascii_case("history") {
@@ -281,6 +325,27 @@ fn search_results(
     }
     if let Some(action) = vela_core::system_control::parse_query(query) {
         return Ok(vec![vela_core::system_control::result_item(action)]);
+    }
+    let extensions = index
+        .extensions
+        .read()
+        .map(|loaded| loaded.extensions.clone())
+        .map_err(|_| "Extension lock was poisoned".to_string())?;
+    for extension in &extensions {
+        if let Some(rest) = after_prefix(query, &[&extension.keyword]) {
+            std::thread::sleep(TYPING_PAUSE);
+            if index.latest_query.lock().is_ok_and(|latest| *latest != query) {
+                return Ok(Vec::new());
+            }
+            return extension.search(rest, EXTENSION_TIMEOUT);
+        }
+    }
+    for shortcut in &settings.web_shortcuts {
+        if let Some(rest) =
+            after_prefix(query, &[&shortcut.keyword]).filter(|rest| !rest.is_empty())
+        {
+            return Ok(vec![web_search::result(shortcut, rest)]);
+        }
     }
 
     let mut results = Vec::new();
@@ -333,13 +398,45 @@ fn search_results(
             Some((score, item))
         })
         .collect();
+    let keyword_items: Vec<_> = extensions
+        .iter()
+        .map(|extension| (&extension.name, &extension.keyword, &extension.description))
+        .map(|(name, keyword, about)| keyword_item(name.clone(), keyword, about.clone()))
+        .chain(settings.web_shortcuts.iter().map(|shortcut| {
+            let example = format!("Type {} and what to look for", shortcut.keyword);
+            keyword_item(format!("Search {}", shortcut.name), &shortcut.keyword, example)
+        }))
+        .collect();
+    matches.extend(keyword_items.iter().filter_map(|(item, keywords)| {
+        Some((ranker.score(&item.title, keywords, 0.0)?, item))
+    }));
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     results.extend(matches.into_iter().take(12).map(|(_, item)| item.clone()));
 
     if settings.search_files && query.chars().count() >= 2 {
         results.extend(find_files(&index, query, 8)?);
     }
+    if results.is_empty() {
+        results.extend(
+            settings
+                .web_shortcuts
+                .first()
+                .map(|shortcut| web_search::result(shortcut, query)),
+        );
+    }
     Ok(results)
+}
+
+/// A result that puts `keyword` in the search box, ready for the rest.
+fn keyword_item(title: String, keyword: &str, subtitle: String) -> (ResultItem, Vec<String>) {
+    let item = ResultItem {
+        title,
+        subtitle: Some(subtitle),
+        kind: ResultKind::Command {
+            id: format!("type:{keyword} "),
+        },
+    };
+    (item, vec![keyword.to_string()])
 }
 
 fn search_clipboard(
@@ -509,13 +606,34 @@ async fn launch_result(
     item: ResultItem,
     history: State<'_, ClipboardHistoryStore>,
     usage: State<'_, UsageStore>,
+    index: State<'_, LauncherIndex>,
 ) -> Result<(), String> {
     let kind = item.kind.clone();
-    open_result(item, history).await?;
+    open_result(item, history, index).await?;
     if let Err(error) = usage.record(&kind) {
         tracing::warn!(%error, "This item will not count as recently used");
     }
     Ok(())
+}
+
+fn open_with_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
+    ProcessCommand::new("xdg-open")
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(reap_when_done)
+        .map_err(|error| format!("Could not open it: {error}"))
+}
+
+/// Opens a web address or a full path, and nothing else.
+fn open_address(target: &str) -> Result<(), String> {
+    if web_search::is_web_address(target) || target.starts_with('/') {
+        open_with_desktop(target)
+    } else {
+        Err(format!("Vela can't open \"{target}\""))
+    }
 }
 
 async fn copy_text(text: String) -> Result<(), String> {
@@ -536,6 +654,7 @@ async fn copy_to_clipboard(text: String) -> Result<(), String> {
 async fn open_result(
     item: ResultItem,
     history: State<'_, ClipboardHistoryStore>,
+    index: State<'_, LauncherIndex>,
 ) -> Result<(), String> {
     match item.kind {
         ResultKind::Application { exec, terminal, .. } => {
@@ -557,11 +676,22 @@ async fn open_result(
                 .map(reap_when_done)
                 .map_err(|error| format!("Could not launch application: {error}"))
         }
-        ResultKind::File { path } => ProcessCommand::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map(reap_when_done)
-            .map_err(|error| format!("Could not open file: {error}")),
+        ResultKind::File { path } => open_with_desktop(path),
+        ResultKind::Web { url } => open_address(&url),
+        ResultKind::Extension { id, action } => match action {
+            ExtensionAction::Copy(text) => copy_text(text).await,
+            ExtensionAction::Open(target) => open_address(&target),
+            ExtensionAction::Run(arguments) => index
+                .extensions
+                .read()
+                .map_err(|_| "Extension lock was poisoned".to_string())?
+                .extensions
+                .iter()
+                .find(|extension| extension.id == id)
+                .ok_or_else(|| "That extension is no longer there".to_string())?
+                .run(&arguments)
+                .map(reap_when_done),
+        },
         ResultKind::Command { id } => command_palette::run_command(&id).map(reap_when_done),
         ResultKind::Calculation { value, .. } => {
             copy_text(calculator::format_result(value)).await
@@ -795,6 +925,8 @@ fn main() {
             commands,
             files: RwLock::default(),
             files_read_at: Mutex::default(),
+            extensions: RwLock::default(),
+            latest_query: Mutex::default(),
             refreshing: AtomicBool::new(false),
         })
         .setup(move |app| {
@@ -895,6 +1027,8 @@ fn main() {
             desktop::desktop_palette,
             desktop::get_autostart,
             desktop::set_autostart,
+            list_extensions,
+            open_extensions_folder,
             list_snippets,
             save_snippet,
             delete_snippet,
