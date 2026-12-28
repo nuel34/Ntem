@@ -1,5 +1,6 @@
 //! Ntem's Rust host: Linux integration, search, and commands for the TypeScript UI.
 
+mod clipboard_events;
 mod clipboard_history;
 mod desktop;
 mod instance;
@@ -9,6 +10,7 @@ mod settings;
 mod system_tray;
 
 use arboard::{Clipboard, ImageData};
+use clipboard_events::ClipboardEvents;
 use clipboard_history::{ClipboardContent, ClipboardEntry, ClipboardHistoryStore};
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
 use settings::{AppSettings, SettingsStore};
@@ -46,6 +48,9 @@ const EXTENSION_TIMEOUT: Duration = Duration::from_secs(3);
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
 /// How long the list of files may be out of date before it is read again.
 const FILES_MAX_AGE: Duration = Duration::from_secs(120);
+const CLIPBOARD_SETTLE: Duration = Duration::from_millis(60);
+const CLIPBOARD_REPEAT: Duration = Duration::from_secs(1);
+const CLIPBOARD_RETRY: Duration = Duration::from_secs(5);
 const CONTENT_SEARCH_TIME: Duration = Duration::from_secs(3);
 
 struct LauncherIndex {
@@ -972,91 +977,71 @@ async fn open_result(
 fn start_clipboard_watcher(app_handle: tauri::AppHandle) -> Result<(), String> {
     std::thread::Builder::new()
         .name("ntem-clipboard-history".to_string())
-        .spawn(move || {
-            let mut clipboard = None;
-            let mut previous_content = None;
-            let mut initialization_warning_logged = false;
-            let mut was_enabled = false;
-
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                let capture_enabled = match app_handle.state::<SettingsStore>().get() {
-                    Ok(settings) => settings.clipboard_history.capture_enabled,
-                    Err(error) => {
-                        tracing::error!(%error, "Could not read clipboard settings");
-                        continue;
-                    }
-                };
-                if !capture_enabled {
-                    previous_content = None;
-                    was_enabled = false;
-                    continue;
+        .spawn(move || loop {
+            match ClipboardEvents::new() {
+                Ok(events) => {
+                    let error = record_new_copies(&app_handle, events);
+                    tracing::warn!(%error, "Clipboard history stopped; trying again");
                 }
-
-                if clipboard.is_none() {
-                    match Clipboard::new() {
-                        Ok(context) => {
-                            clipboard = Some(context);
-                            initialization_warning_logged = false;
-                        }
-                        Err(error) => {
-                            if !initialization_warning_logged {
-                                tracing::warn!(%error, "Clipboard unavailable; retrying");
-                                initialization_warning_logged = true;
-                            }
-                            std::thread::sleep(std::time::Duration::from_secs(2));
-                            continue;
-                        }
-                    }
-                }
-
-                let Some(context) = clipboard.as_mut() else {
-                    continue;
-                };
-                if !was_enabled {
-                    previous_content = read_clipboard(context).map(|payload| payload.content);
-                    was_enabled = true;
-                    continue;
-                }
-                if let Some(payload) = read_clipboard(context) {
-                    if previous_content.as_ref() != Some(&payload.content) {
-                        previous_content = Some(payload.content.clone());
-                        let preferences = match app_handle.state::<SettingsStore>().get() {
-                            Ok(settings) => settings.clipboard_history,
-                            Err(error) => {
-                                tracing::error!(%error, "Could not read clipboard settings");
-                                continue;
-                            }
-                        };
-                        let history = app_handle.state::<ClipboardHistoryStore>();
-                        let result = match payload.content {
-                            ClipboardContent::Text { text } => {
-                                history.record_text(text, &preferences)
-                            }
-                            ClipboardContent::Html { html, text } => {
-                                history.record_html(html, text, &preferences)
-                            }
-                            ClipboardContent::Files { paths } => {
-                                history.record_files(paths, &preferences)
-                            }
-                            ClipboardContent::Image { width, height, .. } => {
-                                match payload.image_bytes.as_deref() {
-                                    Some(bytes) => {
-                                        history.record_image(width, height, bytes, &preferences)
-                                    }
-                                    None => Err("Clipboard image data is unavailable".to_string()),
-                                }
-                            }
-                        };
-                        if let Err(error) = result {
-                            tracing::error!(%error, "Could not save clipboard history item");
-                        }
-                    }
-                }
+                Err(error) => tracing::warn!(%error, "Clipboard unavailable; trying again"),
             }
+            std::thread::sleep(CLIPBOARD_RETRY);
         })
         .map(|_| ())
         .map_err(|error| format!("Could not start clipboard history watcher: {error}"))
+}
+
+/// Saves every new copy while that is turned on. Returns why it had to stop.
+fn record_new_copies(app: &tauri::AppHandle, mut events: ClipboardEvents) -> String {
+    let mut last: Option<(ClipboardContent, Instant)> = None;
+    loop {
+        if let Err(error) = events.wait() {
+            return error.to_string();
+        }
+        let preferences = match app.state::<SettingsStore>().get() {
+            Ok(settings) => settings.clipboard_history,
+            Err(error) => {
+                tracing::error!(%error, "Could not read clipboard settings");
+                continue;
+            }
+        };
+        if !preferences.capture_enabled {
+            continue;
+        }
+        // Some apps offer a copy in several steps.
+        std::thread::sleep(CLIPBOARD_SETTLE);
+        // Opened only for this, because an open one keeps a thread running.
+        let mut clipboard = match Clipboard::new() {
+            Ok(clipboard) => clipboard,
+            Err(error) => {
+                tracing::warn!(%error, "Could not open the clipboard");
+                continue;
+            }
+        };
+        let Some(payload) = read_clipboard(&mut clipboard) else {
+            continue;
+        };
+        let is_repeat = last.as_ref().is_some_and(|(content, at)| {
+            *content == payload.content && at.elapsed() < CLIPBOARD_REPEAT
+        });
+        last = Some((payload.content.clone(), Instant::now()));
+        if is_repeat {
+            continue;
+        }
+        let history = app.state::<ClipboardHistoryStore>();
+        let result = match payload.content {
+            ClipboardContent::Text { text } => history.record_text(text, &preferences),
+            ClipboardContent::Html { html, text } => history.record_html(html, text, &preferences),
+            ClipboardContent::Files { paths } => history.record_files(paths, &preferences),
+            ClipboardContent::Image { width, height, .. } => match payload.image_bytes.as_deref() {
+                Some(bytes) => history.record_image(width, height, bytes, &preferences),
+                None => Err("Clipboard image data is unavailable".to_string()),
+            },
+        };
+        if let Err(error) = result {
+            tracing::error!(%error, "Could not save clipboard history item");
+        }
+    }
 }
 
 struct ClipboardPayload {

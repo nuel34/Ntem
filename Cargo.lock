@@ -2073,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "ntem"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2087,6 +2087,9 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "wl-clipboard-rs",
  "x11rb",
 ]
