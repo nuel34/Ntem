@@ -164,6 +164,31 @@ function ResultIcon({ item, fallback }: { item: ResultItem; fallback: IconName }
   );
 }
 
+/** The question on the left and the answer on the right, large enough to read at a glance. */
+function Calculation(props: {
+  expression: string;
+  answer: string;
+  names: [string, string];
+  note?: string | null;
+}) {
+  const side = (text: string, name: string) => (
+    <div className={text.length > 26 ? "side longest" : text.length > 13 ? "side long" : "side"}>
+      <strong>{text}</strong>
+      <span className="side-name">{name}</span>
+    </div>
+  );
+  return (
+    <>
+      <div className="sides">
+        {side(props.expression, props.names[0])}
+        <Icon name="arrow" />
+        {side(props.answer, props.names[1])}
+      </div>
+      {props.note && <p className="note">{props.note}</p>}
+    </>
+  );
+}
+
 export default function Launcher({
   settings,
   onChange,
@@ -491,7 +516,7 @@ export default function Launcher({
         "Application" in item.kind && settings.pinnedApps.includes(item.kind.Application.exec);
       return pinned ? "Pinned" : "Recent";
     }
-    return "";
+    return "Calculation" in item.kind ? "Calculator" : "";
   };
   const searchesClipboard = view === "root" && /^clipboard\b/i.test(query.trim());
 
@@ -582,7 +607,7 @@ export default function Launcher({
               {isNewGroup && <h2 className="group">{title}</h2>}
               <div
                 aria-selected={index === selected}
-                className="result"
+                className={"Calculation" in item.kind ? "calculation" : "result"}
                 id={`result-${index}`}
                 onClick={() => {
                   if (index === selected) choose(item);
@@ -596,10 +621,16 @@ export default function Launcher({
                 onMouseMove={() => select(index)}
                 role="option"
               >
-                <ResultIcon fallback={icon} item={item} />
-                <span className="result-title">{item.title}</span>
-                <span className="result-subtitle">{item.subtitle}</span>
-                <span className="result-label">{label}</span>
+                {"Calculation" in item.kind ? (
+                  <Calculation {...item.kind.Calculation} answer={item.title} note={item.subtitle} />
+                ) : (
+                  <>
+                    <ResultIcon fallback={icon} item={item} />
+                    <span className="result-title">{item.title}</span>
+                    <span className="result-subtitle">{item.subtitle}</span>
+                    <span className="result-label">{label}</span>
+                  </>
+                )}
               </div>
             </div>
           );

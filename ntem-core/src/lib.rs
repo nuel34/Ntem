@@ -3,6 +3,7 @@
 pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
+pub mod currencies;
 pub mod emoji;
 pub mod exchange_rates;
 pub mod units;
@@ -45,7 +46,13 @@ pub enum ResultKind {
     Command { id: String },
     Emoji { text: String },
     Window { id: String, icon: Option<String> },
-    Calculation { expression: String, value: f64 },
+    Calculation {
+        /// What was asked, written neatly.
+        expression: String,
+        value: f64,
+        /// What is written under the question and under the answer.
+        names: [String; 2],
+    },
     SystemControl { action: SystemControlAction },
     ClipboardHistory { id: u64 },
     Web { url: String },
