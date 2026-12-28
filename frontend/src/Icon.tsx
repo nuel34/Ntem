@@ -1,5 +1,6 @@
 const paths = {
   app: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM4 9h16",
+  arrow: "M4 12h16M14 6l6 6-6 6",
   back: "m14 6-6 6 6 6",
   calculator: "M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01",
   clipboard: "M9 5H6v16h12V5h-3M9 3h6v4H9zM9 12h6M9 16h4",

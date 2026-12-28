@@ -14,7 +14,7 @@ export type ResultKind =
   | { Command: { id: string } }
   | { Emoji: { text: string } }
   | { Window: { id: string; icon: string | null } }
-  | { Calculation: { expression: string; value: number } }
+  | { Calculation: { expression: string; value: number; names: [string, string] } }
   | {
       SystemControl: {
         action: { control: "Brightness" | "Volume"; percentage: number };

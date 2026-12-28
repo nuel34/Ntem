@@ -521,12 +521,18 @@ fn search_results(
 
     let mut results = Vec::new();
     if let Some(request) = units::parse(query) {
-        let answer = match (request.convert(), request.money()) {
-            (Some((value, unit)), _) => {
-                let title = format!("{} {unit}", calculator::format_result(value));
-                Some((value, title, "Converted".to_string()))
-            }
-            (None, Some((amount, from, to))) => {
+        let plain = |value: f64| calculator::with_commas(&calculator::format_result(value));
+        let answer = match (request.convert(), request.units(), request.money()) {
+            (Some((value, _)), Some([from, to]), _) => Some(ResultItem {
+                title: format!("{} {}", plain(value), to.0),
+                subtitle: None,
+                kind: ResultKind::Calculation {
+                    expression: format!("{} {}", plain(request.amount()), from.0),
+                    value,
+                    names: [from.1, to.1],
+                },
+            }),
+            (_, _, Some((amount, from, to))) => {
                 std::thread::sleep(TYPING_PAUSE);
                 if index.latest_query.lock().is_ok_and(|latest| *latest != query) {
                     return Ok(Vec::new());
@@ -543,35 +549,34 @@ fn search_results(
                         _ => format!(", {days} days old"),
                     };
                     // Small amounts need more than two places to say anything.
-                    let title = if value.abs() < 1.0 {
-                        format!("{} {to}", calculator::format_result(value))
-                    } else {
-                        format!("{value:.2} {to}")
+                    let money = |value: f64| match value.abs() < 1.0 {
+                        true => plain(value),
+                        false => calculator::with_commas(&format!("{value:.2}")),
                     };
-                    (value, title, format!("{}{age}", exchange_rates::SOURCE))
+                    ResultItem {
+                        title: format!("{} {to}", money(value)),
+                        subtitle: Some(format!("{}{age}", exchange_rates::SOURCE)),
+                        kind: ResultKind::Calculation {
+                            expression: format!("{} {from}", money(amount)),
+                            value,
+                            names: [&from, &to].map(|code| units::currency_name(code).to_string()),
+                        },
+                    }
                 })
             }
             _ => None,
         };
-        if let Some((value, title, subtitle)) = answer {
-            results.push(ResultItem {
-                title,
-                subtitle: Some(subtitle),
-                kind: ResultKind::Calculation {
-                    expression: query.to_string(),
-                    value,
-                },
-            });
-        }
+        results.extend(answer);
     }
     if query.contains(['+', '-', '*', '/', '%', '(']) {
         if let Ok(value) = calculator::evaluate(query) {
             results.push(ResultItem {
-                title: calculator::format_result(value),
-                subtitle: Some(query.to_string()),
+                title: calculator::with_commas(&calculator::format_result(value)),
+                subtitle: None,
                 kind: ResultKind::Calculation {
-                    expression: query.to_string(),
+                    expression: calculator::neat(query),
                     value,
+                    names: ["Question", "Answer"].map(str::to_string),
                 },
             });
         }

@@ -56,6 +56,52 @@ pub fn format_result(value: f64) -> String {
     }
 }
 
+/// Puts commas between thousands, for reading only.
+pub fn with_commas(number: &str) -> String {
+    if number.contains('e') {
+        return number.to_string();
+    }
+    let (sign, digits) = match number.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", number),
+    };
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let point = if fraction.is_empty() { "" } else { "." };
+    format!("{sign}{grouped}{point}{fraction}")
+}
+
+/// Writes a sum with proper signs and even spacing, as in "24 × 16".
+pub fn neat(expression: &str) -> String {
+    let mut neat = String::new();
+    let mut after_value = false;
+    for character in expression.chars().filter(|character| !character.is_whitespace()) {
+        let sign = match character {
+            '*' => '×',
+            '/' => '÷',
+            '-' => '−',
+            other => other,
+        };
+        // A minus in front of a number belongs to it.
+        if after_value && matches!(sign, '+' | '−' | '×' | '÷' | '%') {
+            neat.push(' ');
+            neat.push(sign);
+            neat.push(' ');
+            after_value = false;
+        } else {
+            neat.push(sign);
+            after_value = character.is_ascii_alphanumeric() || matches!(character, ')' | '.');
+        }
+    }
+    neat
+}
+
 struct Parser<'a> {
     input: &'a [u8],
     position: usize,
@@ -204,7 +250,17 @@ fn ensure_finite(value: f64) -> Result<f64, CalculationError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, format_result, CalculationError};
+    use super::{evaluate, format_result, neat, with_commas, CalculationError};
+
+    #[test]
+    fn writes_numbers_and_sums_for_reading() {
+        assert_eq!(with_commas("1234567.8912"), "1,234,567.8912");
+        assert_eq!(with_commas("-123"), "-123");
+        assert_eq!(with_commas("-1000"), "-1,000");
+        assert_eq!(with_commas("1e21"), "1e21");
+        assert_eq!(neat("24*16"), "24 × 16");
+        assert_eq!(neat("-2 * (3-1) / -4"), "−2 × (3 − 1) ÷ −4");
+    }
 
     #[test]
     fn evaluates_operator_precedence_and_parentheses() {

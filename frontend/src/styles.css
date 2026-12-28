@@ -192,6 +192,56 @@ main:has(.collapsed) {
 .result[aria-selected="true"] {
   background: var(--selected);
 }
+.calculation {
+  margin-bottom: 6px;
+  padding: 22px 12px;
+  border-radius: 10px;
+  background: var(--raised);
+}
+.calculation[aria-selected="true"] {
+  background: var(--selected);
+}
+.sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.sides > svg {
+  color: var(--muted);
+}
+.side {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+.side strong {
+  max-width: 100%;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.side.long strong {
+  font-size: 20px;
+}
+.side.longest strong {
+  font-size: 15px;
+}
+.side-name {
+  padding: 3px 9px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: var(--raised);
+  font-size: 12px;
+}
+.note {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
 .result-icon {
   display: grid;
   flex: none;
