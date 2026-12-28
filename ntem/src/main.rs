@@ -1,10 +1,12 @@
 //! Ntem's Rust host: Linux integration, search, and commands for the TypeScript UI.
 
+mod bluetooth;
 mod clipboard_events;
 mod clipboard_history;
 mod desktop;
 mod instance;
 mod secret_clipboard;
+mod wifi;
 mod windows;
 mod settings;
 mod system_tray;
@@ -464,6 +466,60 @@ fn search_windows(
     Ok(found.into_iter().map(|(_, item)| item).collect())
 }
 
+/// Keeps the items whose title matches, in the order they came.
+fn matching(items: Vec<ResultItem>, query: &str) -> Vec<ResultItem> {
+    let query = query.trim();
+    let ranker = Ranker::new(query);
+    items
+        .into_iter()
+        .filter(|item| query.is_empty() || ranker.score(&item.title, &[], 0.0).is_some())
+        .collect()
+}
+
+#[tauri::command(async)]
+fn search_wifi(query: String) -> Result<Vec<ResultItem>, String> {
+    Ok(matching(wifi::list()?, &query))
+}
+
+#[tauri::command(async)]
+fn search_bluetooth(query: String) -> Result<Vec<ResultItem>, String> {
+    Ok(matching(bluetooth::list()?, &query))
+}
+
+#[tauri::command(async)]
+fn rescan_wifi() -> Result<(), String> {
+    wifi::rescan()
+}
+
+#[tauri::command(async)]
+fn connect_wifi(name: String, id: Option<String>, password: Option<String>) -> Result<(), String> {
+    wifi::connect(&name, id.as_deref(), password.as_deref())
+}
+
+#[tauri::command(async)]
+fn disconnect_wifi(id: String) -> Result<(), String> {
+    wifi::disconnect(&id)
+}
+
+#[tauri::command(async)]
+fn forget_wifi(id: String) -> Result<(), String> {
+    wifi::forget(&id)
+}
+
+#[tauri::command(async)]
+fn connect_bluetooth(path: String, connect: bool) -> Result<(), String> {
+    bluetooth::connect(&path, connect)
+}
+
+#[tauri::command(async)]
+fn turn_radio(device: String, on: bool) -> Result<(), String> {
+    match device.as_str() {
+        "wifi" => wifi::turn(on),
+        "bluetooth" => bluetooth::turn(on),
+        _ => Err("There is no such device".to_string()),
+    }
+}
+
 #[tauri::command(async)]
 fn search_results(
     query: String,
@@ -910,6 +966,9 @@ async fn open_result(
                 .map_err(|error| format!("Could not launch application: {error}"))
         }
         ResultKind::File { path, .. } => open_with_desktop(path),
+        ResultKind::Wifi { .. } | ResultKind::Bluetooth { .. } | ResultKind::Switch { .. } => {
+            Err("Connections have commands of their own".to_string())
+        }
         ResultKind::Emoji { text } => copy_text(text).await,
         ResultKind::Window { id, .. } => {
             // Ntem holds on to the keyboard while it shows, so it has to go first.
@@ -1265,6 +1324,14 @@ fn main() {
             search_files,
             search_emoji,
             search_windows,
+            search_wifi,
+            search_bluetooth,
+            rescan_wifi,
+            connect_wifi,
+            disconnect_wifi,
+            forget_wifi,
+            connect_bluetooth,
+            turn_radio,
             search_file_contents,
             launch_result
         ])

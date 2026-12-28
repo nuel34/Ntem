@@ -46,6 +46,11 @@ pub enum ResultKind {
     Command { id: String },
     Emoji { text: String },
     Window { id: String, icon: Option<String> },
+    /// A network called `title`; `id` is set for saved ones.
+    Wifi { id: Option<String>, state: WifiState },
+    Bluetooth { path: String, connected: bool },
+    /// Turns "wifi" or "bluetooth" on or off.
+    Switch { device: String, on: bool },
     Calculation {
         /// What was asked, written neatly.
         expression: String,
@@ -61,6 +66,20 @@ pub enum ResultKind {
         action: extensions::ExtensionAction,
     },
     Snippet { id: u64, keyword: String, content: String },
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum WifiState {
+    Connected,
+    Saved,
+    Open,
+    /// Needs a password.
+    Secured,
+    /// Needs an account, as at a university or office.
+    Enterprise,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

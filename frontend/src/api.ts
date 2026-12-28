@@ -13,6 +13,14 @@ export type ResultKind =
   | { File: { path: string; folder: boolean } }
   | { Command: { id: string } }
   | { Emoji: { text: string } }
+  | {
+      Wifi: {
+        id: string | null;
+        state: "connected" | "saved" | "open" | "secured" | "enterprise";
+      };
+    }
+  | { Bluetooth: { path: string; connected: boolean } }
+  | { Switch: { device: "wifi" | "bluetooth"; on: boolean } }
   | { Window: { id: string; icon: string | null } }
   | { Calculation: { expression: string; value: number; names: [string, string] } }
   | {
@@ -89,6 +97,16 @@ export const api = {
   search: (query: string) => invoke<ResultItem[]>("search_results", { query }),
   searchEmoji: (query: string) => invoke<ResultItem[]>("search_emoji", { query }),
   searchWindows: (query: string) => invoke<ResultItem[]>("search_windows", { query }),
+  searchWifi: (query: string) => invoke<ResultItem[]>("search_wifi", { query }),
+  searchBluetooth: (query: string) => invoke<ResultItem[]>("search_bluetooth", { query }),
+  rescanWifi: () => invoke("rescan_wifi"),
+  connectWifi: (name: string, id: string | null, password: string | null) =>
+    invoke("connect_wifi", { name, id, password }),
+  disconnectWifi: (id: string) => invoke("disconnect_wifi", { id }),
+  forgetWifi: (id: string) => invoke("forget_wifi", { id }),
+  connectBluetooth: (path: string, connect: boolean) =>
+    invoke("connect_bluetooth", { path, connect }),
+  turnRadio: (device: string, on: boolean) => invoke("turn_radio", { device, on }),
   searchFiles: (query: string) => invoke<ResultItem[]>("search_files", { query }),
   searchContents: (query: string) =>
     invoke<{ items: ResultItem[]; complete: boolean }>("search_file_contents", { query }),
