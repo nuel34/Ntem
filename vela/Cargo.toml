@@ -13,6 +13,7 @@ tauri = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 fuzzy-matcher = { workspace = true }
+base64 = "0.22"
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 
 [features]
