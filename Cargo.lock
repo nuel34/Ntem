@@ -2073,11 +2073,12 @@ dependencies = [
 
 [[package]]
 name = "ntem"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
  "fuzzy-matcher",
+ "gio",
  "ntem-core",
  "ntem-hotkey",
  "serde",

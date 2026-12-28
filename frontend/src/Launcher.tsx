@@ -8,6 +8,8 @@ import type { AppSettings } from "./settings";
 const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.files": "folder",
   "ntem.files-on": "folder",
+  "ntem.wifi": "wifi",
+  "ntem.bluetooth": "bluetooth",
   "ntem.windows": "windows",
   "ntem.emoji": "smile",
   "ntem.clipboard": "clipboard",
@@ -25,6 +27,14 @@ const NEEDS_CONFIRMATION: Record<string, string> = {
   "system.shutdown": "Press Enter again to shut down",
 };
 
+/** What to ask before an item runs, for what is hard to undo. */
+function questionFor(item: ResultItem) {
+  if ("Wifi" in item.kind && item.kind.Wifi.state === "connected") {
+    return "Press Enter again to disconnect";
+  }
+  return NEEDS_CONFIRMATION[commandId(item)];
+}
+
 type Description = { icon: IconName; label: string; action: string };
 
 function describe({ kind }: ResultItem): Description {
@@ -33,6 +43,17 @@ function describe({ kind }: ResultItem): Description {
     return kind.File.folder
       ? { icon: "folder", label: "Folder", action: "Open" }
       : { icon: "file", label: "File", action: "Open" };
+  }
+  if ("Wifi" in kind) {
+    const connected = kind.Wifi.state === "connected";
+    return { icon: "wifi", label: "Wi-Fi", action: connected ? "Disconnect" : "Connect" };
+  }
+  if ("Bluetooth" in kind) {
+    const { connected } = kind.Bluetooth;
+    return { icon: "bluetooth", label: "Device", action: connected ? "Disconnect" : "Connect" };
+  }
+  if ("Switch" in kind) {
+    return { icon: "power", label: "Switch", action: kind.Switch.on ? "Turn on" : "Turn off" };
   }
   if ("Window" in kind) return { icon: "windows", label: "Window", action: "Switch" };
   if ("Emoji" in kind) return { icon: "smile", label: "Emoji", action: "Copy" };
@@ -67,7 +88,7 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
-type View = "root" | "files" | "windows" | "emoji";
+type View = "root" | "files" | "windows" | "emoji" | "wifi" | "bluetooth";
 
 const VIEWS: Record<
   Exclude<View, "root">,
@@ -96,6 +117,18 @@ const VIEWS: Record<
     placeholder: "Search emoji",
     empty: "",
     search: api.searchEmoji,
+  },
+  wifi: {
+    typed: /^wi-?fi\s(.*)$/i,
+    placeholder: "Search Wi-Fi networks",
+    empty: "",
+    search: api.searchWifi,
+  },
+  bluetooth: {
+    typed: /^(?:bluetooth|bt)\s(.*)$/i,
+    placeholder: "Search paired Bluetooth devices",
+    empty: "",
+    search: api.searchBluetooth,
   },
 };
 
@@ -212,12 +245,24 @@ export default function Launcher({
   const [browsing, setBrowsing] = useState(false);
   const [actions, setActions] = useState<Action[] | null>(null);
   const [selectedAction, setSelectedAction] = useState(0);
+  // What is being done right now, such as connecting.
+  const [busy, setBusy] = useState("");
+  const [scanning, setScanning] = useState(false);
+  // The network whose password is being typed.
+  const [joining, setJoining] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [passwordShown, setPasswordShown] = useState(false);
   const collapsed = compact && view === "root" && !query.trim() && !browsing;
   const upToDate = found?.query === query && found.view === view;
+  const latestBusy = useRef("");
+  latestBusy.current = busy;
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const items = found?.items ?? [];
   const current = items[selected];
+  // For lists that refresh by themselves, to stay on the same item.
+  const latest = useRef({ found, current });
+  latest.current = { found, current };
 
   useEffect(() => {
     let cancelled = false;
@@ -242,10 +287,20 @@ export default function Launcher({
         lookUp(view, query)
           .then((next) => {
             if (cancelled) return;
+            const before = latest.current;
+            const refreshed =
+              (view === "wifi" || view === "bluetooth") &&
+              before.found?.view === view &&
+              before.found.query === query;
+            const place = refreshed
+              ? next.findIndex((item) => item.title === before.current?.title)
+              : -1;
             setFound({ view, query, items: next, contentsAt: next.length });
-            setSelected(0);
-            setConfirming(false);
-            setActions(null);
+            setSelected(Math.max(place, 0));
+            if (place < 0) {
+              setConfirming(false);
+              setActions(null);
+            }
             if (
               view === "files" &&
               settings.searchFiles &&
@@ -270,6 +325,25 @@ export default function Launcher({
       window.clearTimeout(timer);
     };
   }, [view, query, shown, settings.searchFiles]);
+
+  // The list shows at once; networks that came into reach follow.
+  useEffect(() => {
+    if (view !== "wifi") return;
+    let cancelled = false;
+    setScanning(true);
+    api
+      .rescanWifi()
+      .catch(() => undefined)
+      .then(() => {
+        if (cancelled) return;
+        setScanning(false);
+        setShown((count) => count + 1);
+      });
+    return () => {
+      cancelled = true;
+      setScanning(false);
+    };
+  }, [view]);
 
   useEffect(() => {
     listRef.current
@@ -311,8 +385,66 @@ export default function Launcher({
     changeQuery(text);
   }
 
+  function stopJoining() {
+    setJoining(null);
+    setPassword("");
+    setPasswordShown(false);
+  }
+
+  /** Changes a connection and stays here to show how it went. */
+  async function changeConnection(message: string, change: () => Promise<unknown>) {
+    setBusy(message);
+    setError("");
+    setConfirming(false);
+    try {
+      await change();
+      return true;
+    } catch (reason) {
+      setError(String(reason));
+      return false;
+    } finally {
+      setBusy("");
+      setShown((count) => count + 1);
+    }
+  }
+
+  async function useConnection({ title, kind }: ResultItem) {
+    if (latestBusy.current) return;
+    if ("Switch" in kind) {
+      const { device, on } = kind.Switch;
+      await changeConnection(on ? "Turning on…" : "Turning off…", () => api.turnRadio(device, on));
+    } else if ("Bluetooth" in kind) {
+      const { path, connected } = kind.Bluetooth;
+      await changeConnection(`${connected ? "Disconnecting" : "Connecting to"} ${title}…`, () =>
+        api.connectBluetooth(path, !connected),
+      );
+    } else if ("Wifi" in kind) {
+      const { id, state } = kind.Wifi;
+      if (state === "connected") {
+        if (id) await changeConnection(`Leaving ${title}…`, () => api.disconnectWifi(id));
+      } else if (state === "secured") {
+        setError("");
+        setJoining(title);
+      } else if (state === "enterprise") {
+        setError("Join this one in your network settings once. After that it works from here.");
+      } else {
+        await changeConnection(`Connecting to ${title}…`, () => api.connectWifi(title, id, null));
+      }
+    }
+  }
+
+  async function join() {
+    if (!joining || !password || busy) return;
+    const joined = await changeConnection(`Connecting to ${joining}…`, () =>
+      api.connectWifi(joining, null, password),
+    );
+    if (joined) stopJoining();
+    else setPassword("");
+  }
+
   /** Back to the main search, with nothing typed. */
   function reset() {
+    stopJoining();
     setView("root");
     changeQuery("");
     setBrowsing(false);
@@ -326,7 +458,12 @@ export default function Launcher({
 
   const activate = useCallback(
     async (item: ResultItem) => {
+      if ("Wifi" in item.kind || "Bluetooth" in item.kind || "Switch" in item.kind) {
+        return useConnection(item);
+      }
       const id = commandId(item);
+      if (id === "ntem.wifi") return openView("wifi", "");
+      if (id === "ntem.bluetooth") return openView("bluetooth", "");
       if (id === "ntem.settings") return onOpenSettings();
       if (id === "ntem.files") return openView("files", "");
       if (id === "ntem.windows") return openView("windows", "");
@@ -381,6 +518,17 @@ export default function Launcher({
         { label: "Copy path", icon: "clipboard", closes: true, run: () => api.copy(path) },
       ];
     }
+    if ("Wifi" in kind && kind.Wifi.id) {
+      const { id } = kind.Wifi;
+      return [
+        {
+          label: "Forget this network",
+          icon: "delete",
+          question: "Press Enter again to forget it and its password",
+          run: () => api.forgetWifi(id),
+        },
+      ];
+    }
     if ("ClipboardHistory" in kind) {
       const { id } = kind.ClipboardHistory;
       return [
@@ -425,7 +573,7 @@ export default function Launcher({
   }
 
   function choose(item: ResultItem) {
-    if (commandId(item) in NEEDS_CONFIRMATION && !confirming) {
+    if (questionFor(item) && !confirming) {
       setConfirming(true);
       return;
     }
@@ -446,7 +594,7 @@ export default function Launcher({
       setSelected(0);
       setConfirming(false);
       if (next[0]) {
-        if (commandId(next[0]) in NEEDS_CONFIRMATION) setConfirming(true);
+        if (questionFor(next[0])) setConfirming(true);
         else await activate(next[0]);
       }
     } catch (reason) {
@@ -530,32 +678,63 @@ export default function Launcher({
         ) : (
           <Icon name="search" />
         )}
-        <input
-          ref={inputRef}
-          aria-activedescendant={current ? `result-${selected}` : undefined}
-          aria-controls="results"
-          aria-expanded={!collapsed}
-          aria-label="Search"
-          autoComplete="off"
-          onChange={(event) => {
-            const text = event.target.value;
-            // "file report" typed in the main search goes straight there.
-            for (const [name, { typed }] of Object.entries(VIEWS)) {
-              const match = view === "root" && typed.exec(text);
-              if (match) return openView(name as View, match[1]);
+        {joining !== null ? (
+          <input
+            key="password"
+            ref={inputRef}
+            aria-label={`Password for ${joining}`}
+            autoComplete="off"
+            autoFocus
+            onChange={(event) => {
+              setPassword(event.target.value);
+              setError("");
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (!event.repeat) void join();
+              } else if (event.key === "Escape" && !busy) {
+                event.preventDefault();
+                setError("");
+                stopJoining();
+              }
+            }}
+            placeholder={`Password for ${joining}`}
+            readOnly={busy !== ""}
+            spellCheck={false}
+            type={passwordShown ? "text" : "password"}
+            value={password}
+          />
+        ) : (
+          <input
+            key="search"
+            autoFocus
+            ref={inputRef}
+            aria-activedescendant={current ? `result-${selected}` : undefined}
+            aria-controls="results"
+            aria-expanded={!collapsed}
+            aria-label="Search"
+            autoComplete="off"
+            onChange={(event) => {
+              const text = event.target.value;
+              // "file report" typed in the main search goes straight there.
+              for (const [name, { typed }] of Object.entries(VIEWS)) {
+                const match = view === "root" && typed.exec(text);
+                if (match) return openView(name as View, match[1]);
+              }
+              changeQuery(text);
+            }}
+            onKeyDown={onKeyDown}
+            placeholder={
+              view !== "root"
+                ? VIEWS[view].placeholder
+                : (collapsed && error) || "Search apps and commands"
             }
-            changeQuery(text);
-          }}
-          onKeyDown={onKeyDown}
-          placeholder={
-            view !== "root"
-              ? VIEWS[view].placeholder
-              : (collapsed && error) || "Search apps and commands"
-          }
-          role="combobox"
-          spellCheck={false}
-          value={query}
-        />
+            role="combobox"
+            spellCheck={false}
+            value={query}
+          />
+        )}
         {collapsed && (
           <button
             aria-label="Settings"
@@ -613,7 +792,7 @@ export default function Launcher({
                   if (index === selected) choose(item);
                   else {
                     select(index);
-                    if (!(commandId(item) in NEEDS_CONFIRMATION)) void activate(item);
+                    if (!questionFor(item)) void activate(item);
                     else setConfirming(true);
                   }
                 }}
@@ -670,12 +849,32 @@ export default function Launcher({
             (confirming &&
               (actions
                 ? actions[selectedAction].question
-                : NEEDS_CONFIRMATION[commandId(current)])) ||
+                : questionFor(current))) ||
+            busy ||
+            (scanning && "Looking for networks…") ||
             (reading === "busy" && "Looking inside files…") ||
             (reading === "partial" && "Not every file was read. Type more to narrow it down.") ||
             ""}
         </span>
-        {actions ? (
+        {joining !== null ? (
+          !busy && (
+            <>
+              <button
+                className="hint"
+                onClick={() => {
+                  setPasswordShown(!passwordShown);
+                  inputRef.current?.focus();
+                }}
+                type="button"
+              >
+                {passwordShown ? "Hide password" : "Show password"}
+              </button>
+              <span className="hint">
+                Join <kbd>Enter</kbd>
+              </span>
+            </>
+          )
+        ) : actions ? (
           <button className="hint" onClick={() => setActions(null)} type="button">
             Back <kbd>Esc</kbd>
           </button>
