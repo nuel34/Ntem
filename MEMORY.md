@@ -40,11 +40,11 @@
 - The X11 window test needs two windows, "one" below "two", and a window manager, in a container.
 
 ## Clipboard & Packaging Rules
-- Releases are signed by `packaging/sign.sh` with the GitHub secret `NTEM_SIGNING_KEY`. The key belongs to Ntem alone and its private half must never enter a repository. A release stops if signing fails; never publish it unsigned.
 - `clipboard_events.rs` sleeps until something is copied. Never go back to checking on a timer: that caused 27 of the 28 wake-ups a second.
 - `ntem/src/secret_clipboard.rs` skips copies marked by password managers. Never test it on someone's real clipboard; the X11 test has its own server.
 - Files with clipboard contents are readable by their owner only.
 - `packaging/build.sh` and `check-install.sh` run in clean containers (`packages.yml`). The version is in `ntem/Cargo.toml` and `ntem/tauri.conf.json`; a `v` tag publishes a release.
+- Releases are signed by `packaging/sign.sh` with the GitHub secret `NTEM_SIGNING_KEY`. The key belongs to Ntem alone and its private half must never enter a repository. A release stops if signing fails; never publish it unsigned.
 
 ## Interface Rules
 - `App.tsx` picks the screen; `Launcher.tsx`, `Settings.tsx` and `controls.tsx` (shared settings rows) hold the rest. All host calls go through `api.ts`.
