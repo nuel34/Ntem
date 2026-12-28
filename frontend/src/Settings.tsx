@@ -436,6 +436,7 @@ function ExtensionsPage({ onError }: { onError: (message: string) => void }) {
 const KEYS: Array<[string, string]> = [
   ["Move through the results", "↑ ↓"],
   ["Open or copy the selected result", "Enter"],
+  ["More actions for a result", "Tab"],
   ["Clear the search, then hide Ntem", "Esc"],
   ["Open settings", "Ctrl ,"],
 ];

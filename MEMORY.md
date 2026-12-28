@@ -32,6 +32,11 @@
 - In the slim bar nothing is on show, so Enter must do nothing.
 - A title bar on Omarchy comes from the hyprbars plugin, not Ntem; exempt it with the `hyprbars:no_bar` window rule.
 
+## Clipboard & Packaging Rules
+- `ntem/src/secret_clipboard.rs` skips copies marked by password managers. Never test it on someone's real clipboard; the X11 test has its own server.
+- Files with clipboard contents are readable by their owner only.
+- `packaging/build.sh` and `check-install.sh` run in clean containers (`packages.yml`). The version is in `ntem/Cargo.toml` and `ntem/tauri.conf.json`; a `v` tag publishes a release.
+
 ## Interface Rules
 - `App.tsx` picks the screen; `Launcher.tsx`, `Settings.tsx` and `controls.tsx` (shared settings rows) hold the rest. All host calls go through `api.ts`.
 - Every colour is mixed from `--bg`, `--fg` and `--accent` in `styles.css`, so any desktop theme works. Do not add fixed colours.

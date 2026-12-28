@@ -1,0 +1,18 @@
+# Packs what packaging/build.sh has already built and tested.
+pkgname=ntem
+pkgver=${NTEM_VERSION:?run packaging/build.sh}
+pkgrel=1
+pkgdesc='Keyboard launcher for apps, files, clipboard history and web searches'
+arch=(x86_64)
+url='https://github.com/nuel34/Ntem'
+license=(MIT)
+depends=(cairo gcc-libs gdk-pixbuf2 glib2 glibc gtk3 hicolor-icon-theme libayatana-appindicator
+    libsoup3 webkit2gtk-4.1 xdg-utils)
+optdepends=('brightnessctl: set the screen brightness' 'wireplumber: set the volume')
+options=(!debug)
+
+package() {
+    cp -r --no-preserve=ownership /build/package/usr "$pkgdir/"
+    install -d "$pkgdir/usr/share/licenses/ntem"
+    mv "$pkgdir/usr/share/doc/ntem/copyright" "$pkgdir/usr/share/licenses/ntem/LICENSE"
+}

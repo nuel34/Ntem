@@ -3,6 +3,7 @@
 mod clipboard_history;
 mod desktop;
 mod instance;
+mod secret_clipboard;
 mod settings;
 mod system_tray;
 
@@ -189,6 +190,33 @@ fn clipboard_history_count(
 }
 
 #[tauri::command]
+fn delete_clipboard_item(id: u64, history: State<'_, ClipboardHistoryStore>) -> Result<(), String> {
+    history.remove(id)
+}
+
+/// Shows a file in the file manager with the file selected, or at least opens
+/// the folder it is in.
+#[tauri::command(async)]
+fn show_in_folder(path: PathBuf) -> Result<(), String> {
+    let address = format!("file://{}", web_search::encode_path(&path));
+    let shown = ProcessCommand::new("gdbus")
+        .args(["call", "--session", "--timeout", "5"])
+        .args(["--dest", "org.freedesktop.FileManager1"])
+        .args(["--object-path", "/org/freedesktop/FileManager1"])
+        .args(["--method", "org.freedesktop.FileManager1.ShowItems"])
+        .arg(format!("['{address}']"))
+        .arg("")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    match path.parent() {
+        Some(folder) if !shown => open_with_desktop(folder),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
 fn clear_clipboard_history(history: State<'_, ClipboardHistoryStore>) -> Result<(), String> {
     history.clear()
 }
@@ -235,9 +263,13 @@ fn snippet_to_result(snippet: Snippet) -> ResultItem {
     }
 }
 
-/// What the launcher shows before anything is typed: recently used items,
-/// then Ntem's own commands.
-fn home_results(index: &LauncherIndex, usage: &UsageStore) -> Result<Vec<ResultItem>, String> {
+/// What the launcher shows before anything is typed: pinned apps, recently
+/// used ones, then Ntem's own commands.
+fn home_results(
+    index: &LauncherIndex,
+    usage: &UsageStore,
+    pinned: &[String],
+) -> Result<Vec<ResultItem>, String> {
     let applications = index
         .applications
         .read()
@@ -246,16 +278,26 @@ fn home_results(index: &LauncherIndex, usage: &UsageStore) -> Result<Vec<ResultI
         matches!(&item.kind, ResultKind::Command { id } if id.starts_with("ntem."))
     };
     // Power commands are left out, so Enter on an empty search never reaches them.
+    let pin_of = |item: &ResultItem| match &item.kind {
+        ResultKind::Application { exec, .. } => pinned.iter().position(|pin| pin == exec),
+        _ => None,
+    };
+    let mut pinned_apps: Vec<_> = applications
+        .iter()
+        .filter_map(|item| Some((pin_of(item)?, item)))
+        .collect();
+    pinned_apps.sort_by_key(|(position, _)| *position);
     let mut recent: Vec<_> = applications
         .iter()
+        .filter(|item| pin_of(item).is_none())
         .map(|item| (usage.score(&item.kind), item))
         .filter(|(score, _)| *score > 0.0)
         .collect();
     recent.sort_by(|left, right| right.0.total_cmp(&left.0));
-    Ok(recent
+    Ok(pinned_apps
         .into_iter()
-        .take(5)
         .map(|(_, item)| item)
+        .chain(recent.into_iter().take(5).map(|(_, item)| item))
         .chain(index.commands.iter().filter(is_own))
         .cloned()
         .collect())
@@ -293,10 +335,10 @@ fn search_results(
     usage: State<'_, UsageStore>,
 ) -> Result<Vec<ResultItem>, String> {
     let query = query.trim();
-    if query.is_empty() {
-        return home_results(&index, &usage);
-    }
     let settings = settings.get()?;
+    if query.is_empty() {
+        return home_results(&index, &usage, &settings.pinned_apps);
+    }
     if let Ok(mut latest) = index.latest_query.lock() {
         *latest = query.to_string();
     }
@@ -828,6 +870,9 @@ struct ClipboardPayload {
 }
 
 fn read_clipboard(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
+    if secret_clipboard::is_secret() {
+        return None;
+    }
     if let Ok(paths) = clipboard.get().file_list() {
         if !paths.is_empty() {
             return Some(ClipboardPayload {
@@ -1022,6 +1067,8 @@ fn main() {
             get_hotkey_status,
             clipboard_history_count,
             clear_clipboard_history,
+            delete_clipboard_item,
+            show_in_folder,
             clear_recent_items,
             copy_to_clipboard,
             desktop::app_icon,

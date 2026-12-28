@@ -29,6 +29,9 @@ pub struct AppSettings {
     pub layout: Layout,
     #[serde(default = "web_search::default_shortcuts")]
     pub web_shortcuts: Vec<WebShortcut>,
+    /// The commands of apps that always come first, in order.
+    #[serde(default)]
+    pub pinned_apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -56,6 +59,7 @@ impl Default for AppSettings {
             search_files: default_search_files(),
             layout: Layout::default(),
             web_shortcuts: web_search::default_shortcuts(),
+            pinned_apps: Vec::new(),
         }
     }
 }
