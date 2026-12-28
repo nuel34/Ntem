@@ -8,6 +8,7 @@
 - **Build & Test**:
   - Frontend: `cd frontend && npm ci && npm run build`
   - Rust: `cargo test` / `cargo build --release`
+  - GitHub runs both for every pull request (`.github/workflows/test.yml`). Build the frontend first; the Rust build embeds `frontend/dist`.
   - Note: Linux-targeted (`evdev` `/dev/input`, WebKitGTK, X11/Wayland); Windows dev machine may not have `cargo`/`node` installed.
 
 ## Current Branch & Status
