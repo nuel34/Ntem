@@ -63,12 +63,19 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # GitHub turns "~" in file names into ".", which would break the checksums.
+      - name: Rename
+        run: for file in dist/*~*; do [ -e "$file" ] && mv "$file" "$(echo "$file" | tr '~' '.')"; done; true
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.NTEM_SIGNING_KEY }}
+        run: |
+          command -v rpmsign > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q rpm; }
+          packaging/sign.sh dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # GitHub turns "~" in file names into ".", which would break the checksums.
-          for file in dist/*~*; do [ -e "$file" ] && mv "$file" "$(echo "$file" | tr '~' '.')"; done
-          (cd dist && sha256sum -- * > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "Ntem ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md dist/*
+              --title "Ntem ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md \
+              dist/* packaging/ntem-signing-key.asc
