@@ -10,7 +10,7 @@ export type ResultKind =
         keywords: string[];
       };
     }
-  | { File: { path: string } }
+  | { File: { path: string; folder: boolean } }
   | { Command: { id: string } }
   | { Calculation: { expression: string; value: number } }
   | {
@@ -85,6 +85,9 @@ export const api = {
   }) => invoke<Snippet>("save_snippet", snippet),
   deleteSnippet: (id: number) => invoke("delete_snippet", { id }),
   search: (query: string) => invoke<ResultItem[]>("search_results", { query }),
+  searchFiles: (query: string) => invoke<ResultItem[]>("search_files", { query }),
+  searchContents: (query: string) =>
+    invoke<{ items: ResultItem[]; complete: boolean }>("search_file_contents", { query }),
   launch: (item: ResultItem) => invoke("launch_result", { item }),
 };
 

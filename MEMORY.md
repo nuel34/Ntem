@@ -22,6 +22,7 @@
   - [x] Frecency ranking (`ntem-core/src/usage.rs`, `rank.rs`)
   - [x] XDG portal global shortcuts (reduce `/dev/input` permission requirements)
   - [x] File search (`ntem-core/src/file_search.rs`), kept in memory and read again at most every 2 minutes
+    - It has its own screen (`view` in `Launcher.tsx`); the main search never mixes files in. Names come from memory; contents are read on demand by `search_contents`, never stored, hidden folders never read
 
 ## App Index Rules
 - The first desktop entry with a given ID wins, user directory first, even when it only hides the app.

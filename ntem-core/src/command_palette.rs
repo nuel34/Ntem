@@ -6,6 +6,7 @@ use std::process::{Child, Command};
 /// Returns the built-in commands. The interface carries out the `ntem.` ones.
 pub fn builtin_commands() -> Vec<ResultItem> {
     [
+        ("ntem.files", "Find files", "By name or by what is inside"),
         ("ntem.clipboard", "Clipboard history", "Find something you copied"),
         ("ntem.snippets", "Snippets", "Copy saved text"),
         ("ntem.settings", "Ntem settings", "Shortcut, theme, clipboard and snippets"),
@@ -27,6 +28,7 @@ pub fn builtin_commands() -> Vec<ResultItem> {
 pub fn command_keywords(id: &str) -> &'static [&'static str] {
     match id {
         "ntem.settings" => &["preferences", "options"],
+        "ntem.files" => &["file", "documents", "folders"],
         "ntem.clipboard" => &["paste", "copied"],
         "system.sleep" => &["suspend"],
         "system.reboot" => &["reboot"],

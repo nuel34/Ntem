@@ -34,7 +34,7 @@ function GeneralPage(props: SettingsProps) {
       <AutostartSetting onError={props.onError} />
       <LayoutSetting {...props} />
       <ThemeSetting {...props} />
-      <Row detail="Looks through names in your home folder." title="Find files">
+      <Row detail="Looks through names and text in your home folder. Hidden folders are left out." title="Find files">
         <Switch
           checked={props.settings.searchFiles}
           label="Find files"

@@ -17,7 +17,7 @@ use std::{
     path::PathBuf,
     process::{Child, Command as ProcessCommand, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
     },
     time::{Duration, Instant},
@@ -29,7 +29,7 @@ use ntem_core::{
     calculator, command_palette,
     command_palette::builtin_commands,
     extensions::{self, ExtensionAction},
-    file_search::{index_files, search_files, FileEntry},
+    file_search::{self, index_files, ContentMatches, FileEntry},
     rank::Ranker,
     snippets::{Snippet, SnippetStore},
     terminal,
@@ -44,12 +44,15 @@ const EXTENSION_TIMEOUT: Duration = Duration::from_secs(3);
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
 /// How long the list of files may be out of date before it is read again.
 const FILES_MAX_AGE: Duration = Duration::from_secs(120);
+const CONTENT_SEARCH_TIME: Duration = Duration::from_secs(3);
 
 struct LauncherIndex {
     applications: RwLock<Vec<ResultItem>>,
     commands: Vec<ResultItem>,
     files: RwLock<Vec<FileEntry>>,
     files_read_at: Mutex<Option<Instant>>,
+    /// Goes up with every file search, so that older ones stop reading.
+    file_searches: AtomicUsize,
     extensions: RwLock<extensions::Loaded>,
     latest_query: Mutex<String>,
     refreshing: AtomicBool,
@@ -312,16 +315,88 @@ fn after_prefix<'a>(query: &'a str, words: &[&str]) -> Option<&'a str> {
         .then(|| rest.trim())
 }
 
-fn find_files(index: &LauncherIndex, query: &str, limit: usize) -> Result<Vec<ResultItem>, String> {
+/// Files that match, or the ones used and changed lately for an empty query.
+fn find_files(
+    index: &LauncherIndex,
+    usage: &UsageStore,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<ResultItem>, String> {
+    let home = home_dir().unwrap_or_default();
+    let used = usage.files();
     let files = index
         .files
         .read()
         .map_err(|_| "File index lock was poisoned".to_string())?;
-    Ok(search_files(
+    if !query.is_empty() {
+        return Ok(file_search::search_files(&files, query, &home, limit, |path| {
+            used.iter().any(|file| file == path)
+        }));
+    }
+    let mut results: Vec<_> = used
+        .iter()
+        .take(limit / 2)
+        .map(|path| file_search::result(path, path.is_dir(), &home))
+        .collect();
+    let shown = &used[..used.len().min(limit / 2)];
+    results.extend(
+        file_search::recent_files(&files, &home, limit)
+            .into_iter()
+            .filter(|item| {
+                !matches!(&item.kind, ResultKind::File { path, .. } if shown.contains(path))
+            })
+            .take(limit - shown.len()),
+    );
+    Ok(results)
+}
+
+/// Offered where files would be, so that a missing file is not a mystery.
+fn turn_on_file_search() -> ResultItem {
+    ResultItem {
+        title: "Turn on file search".to_string(),
+        subtitle: Some("It is off, so files are not shown".to_string()),
+        kind: ResultKind::Command {
+            id: "ntem.files-on".to_string(),
+        },
+    }
+}
+
+#[tauri::command(async)]
+fn search_files(
+    query: String,
+    index: State<'_, LauncherIndex>,
+    settings: State<'_, SettingsStore>,
+    usage: State<'_, UsageStore>,
+) -> Result<Vec<ResultItem>, String> {
+    index.file_searches.fetch_add(1, Ordering::AcqRel);
+    if !settings.get()?.search_files {
+        return Ok(vec![turn_on_file_search()]);
+    }
+    // Just turned on: wait for the list instead of showing nothing.
+    if index.files.read().is_ok_and(|files| files.is_empty()) {
+        refresh_files(&index, true);
+    }
+    find_files(&index, &usage, query.trim(), 30)
+}
+
+#[tauri::command(async)]
+fn search_file_contents(
+    query: String,
+    index: State<'_, LauncherIndex>,
+    settings: State<'_, SettingsStore>,
+) -> Result<ContentMatches, String> {
+    let search = index.file_searches.load(Ordering::Acquire);
+    let files = match index.files.read() {
+        Ok(files) if settings.get()?.search_files => file_search::readable_files(&files),
+        _ => Vec::new(),
+    };
+    Ok(file_search::search_contents(
         &files,
-        query,
+        &query,
         &home_dir().unwrap_or_default(),
-        limit,
+        30,
+        CONTENT_SEARCH_TIME,
+        || index.file_searches.load(Ordering::Acquire) != search,
     ))
 }
 
@@ -358,12 +433,6 @@ fn search_results(
             .take(20)
             .map(snippet_to_result)
             .collect());
-    }
-    if settings.search_files {
-        if let Some(filter) = after_prefix(query, &["file", "files"]).filter(|rest| !rest.is_empty())
-        {
-            return find_files(&index, filter, 30);
-        }
     }
     if let Some(action) = ntem_core::system_control::parse_query(query) {
         return Ok(vec![ntem_core::system_control::result_item(action)]);
@@ -455,9 +524,6 @@ fn search_results(
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     results.extend(matches.into_iter().take(12).map(|(_, item)| item.clone()));
 
-    if settings.search_files && query.chars().count() >= 2 {
-        results.extend(find_files(&index, query, 8)?);
-    }
     if results.is_empty() {
         results.extend(
             settings
@@ -465,6 +531,15 @@ fn search_results(
                 .first()
                 .map(|shortcut| web_search::result(shortcut, query)),
         );
+    }
+    if query.chars().count() >= 2 {
+        results.push(ResultItem {
+            title: format!("Search files for “{query}”"),
+            subtitle: Some("Names and what is inside".to_string()),
+            kind: ResultKind::Command {
+                id: format!("ntem.files:{query}"),
+            },
+        });
     }
     Ok(results)
 }
@@ -718,7 +793,7 @@ async fn open_result(
                 .map(reap_when_done)
                 .map_err(|error| format!("Could not launch application: {error}"))
         }
-        ResultKind::File { path } => open_with_desktop(path),
+        ResultKind::File { path, .. } => open_with_desktop(path),
         ResultKind::Web { url } => open_address(&url),
         ResultKind::Extension { id, action } => match action {
             ExtensionAction::Copy(text) => copy_text(text).await,
@@ -971,6 +1046,7 @@ fn main() {
             commands,
             files: RwLock::default(),
             files_read_at: Mutex::default(),
+            file_searches: AtomicUsize::new(0),
             extensions: RwLock::default(),
             latest_query: Mutex::default(),
             refreshing: AtomicBool::new(false),
@@ -1081,6 +1157,8 @@ fn main() {
             save_snippet,
             delete_snippet,
             search_results,
+            search_files,
+            search_file_contents,
             launch_result
         ])
         .run(tauri::generate_context!())

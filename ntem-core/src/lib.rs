@@ -34,7 +34,11 @@ pub enum ResultKind {
         #[serde(default)]
         keywords: Vec<String>,
     },
-    File { path: std::path::PathBuf },
+    File {
+        path: std::path::PathBuf,
+        #[serde(default)]
+        folder: bool,
+    },
     Command { id: String },
     Calculation { expression: String, value: f64 },
     SystemControl { action: SystemControlAction },

@@ -12,7 +12,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 ## Features
 
 - **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
-- **File search** — finds files and folders in your home folder by name as you type, or with `file report`. Hidden and generated folders are left out. It can be turned off in Settings.
+- **File search** — on a screen of its own: pick “Find files”, type `file report`, or choose “Search files for …” under any search. It looks at names first and then inside text files up to 2 MB, in your home folder. Hidden and generated folders are left out, and PDF and office documents are found by name only. Nothing that is read is stored. It can be turned off in Settings.
 - **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
 - **Built-in Command Palette** — quick access to system commands:
   - 💤 Sleep (suspend)
