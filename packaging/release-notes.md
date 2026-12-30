@@ -1,14 +1,18 @@
 A keyboard launcher for Linux: apps, files, clipboard history, snippets, sums and web searches.
 
-## New in 0.5.0
+## New in 0.6.0
 
-- **Pasting:** Enter puts a copied item, emoji or snippet where you were typing, on Hyprland, Sway and X11.
-  `Tab` offers to only copy, and Settings can turn it off.
-- **More ways to open an app:** press `Tab` on it for what it offers, such as a private window.
-- Apps opened from Ntem stay open when Ntem stops or restarts.
-- Closing the window on Wayland hides Ntem instead of ending it. Type `quit ntem` to end it.
-- On X11, what you copy from Ntem no longer disappears without a clipboard manager.
-- Some apps got a leftover code such as `%u` in their start command. They no longer do.
+- **Install, uninstall and update software** with your system's own package manager. Each has a list of
+  its own: type `install firefox`, `uninstall firefox` or `update` and a space.
+  - Works with `pacman`, `apt`, `dnf`, `zypper`, `apk` and `xbps`. On Arch it can also search the AUR if
+    `yay` or `paru` is installed, and on Omarchy it lists Omarchy's own installers.
+  - Update everything, or tick the packages you want with `Space`.
+  - Ntem shows what else would be removed, and how much it downloads where the system tells. Your
+    system's own password window asks once, and Ntem never sees the password. The rest happens in the
+    background, and Ntem tells you when it is done. Needs `polkit`, which most desktops already have.
+- **About this system:** type `about` to see the computer, processor, graphics, memory, storage and
+  versions, and copy any of it.
+- **Tray menu:** it now opens the settings too.
 
 ## Install
 
