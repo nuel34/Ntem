@@ -161,7 +161,7 @@ fn words(task: PackageTask, name: &str) -> (String, String) {
         PackageTask::UpdateSome => {
             let what = match name.split(' ').count() {
                 _ if name.split(' ').any(|word| word == updates::SYSTEM) => "The system".to_string(),
-                1 => name.to_string(),
+                1 => name.trim_start_matches(updates::OF_SYSTEM).to_string(),
                 count => format!("{count} packages"),
             };
             let verb = if what.ends_with("packages") { "were" } else { "was" };
@@ -414,8 +414,9 @@ mod tests {
     fn names_the_job() {
         assert_eq!(words(PackageTask::InstallOmarchy, "service signal").0, "Installing signal");
         assert_eq!(words(PackageTask::UpdateSome, "foot").1, "foot was updated");
+        assert_eq!(words(PackageTask::UpdateSome, "@foot").0, "Updating foot");
         assert_eq!(words(PackageTask::UpdateSome, "a b").1, "2 packages were updated");
-        assert_eq!(words(PackageTask::UpdateSome, "@system a").0, "Updating the system");
+        assert_eq!(words(PackageTask::UpdateSome, "@@system a").0, "Updating the system");
         assert_eq!(words(PackageTask::Remove, "foot").1, "foot was removed");
     }
 }

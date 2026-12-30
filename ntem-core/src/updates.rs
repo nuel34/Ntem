@@ -1,8 +1,8 @@
 //! Lists the software that has a newer version.
 //!
 //! On Arch the packages of the system belong together: a new one may need new
-//! versions of others, and pacman does not notice when those are left out. So
-//! they are updated all at once. The AUR, apt and dnf can do single packages.
+//! versions of others, and pacman does not always notice when those are left
+//! out. They can be chosen one by one, but the window warns about that.
 
 use crate::{
     packages::{self, Manager, DNF_CACHE, DNF_CACHE_OPTION},
@@ -16,7 +16,10 @@ use std::{
 };
 
 /// Stands for all packages of the system. No package can have this name.
-pub const SYSTEM: &str = "@system";
+pub const SYSTEM: &str = "@@system";
+/// Comes before the name of a single package of the system, to tell it from
+/// one of the AUR.
+pub const OF_SYSTEM: char = '@';
 /// Asking again costs a download, so an answer is kept for a while.
 const KEPT: Duration = Duration::from_secs(10 * 60);
 
@@ -25,7 +28,7 @@ struct Update {
     name: String,
     versions: String,
     source: String,
-    /// Only updated with the rest of the system.
+    /// Part of the system on Arch, whose packages belong together.
     together: bool,
 }
 
@@ -73,6 +76,7 @@ impl Updates {
         };
         let system = updates.iter().any(|update| update.together);
         let names: Vec<_> =
+            // Those of the system are counted as a whole.
             updates.iter().filter(|update| !update.together).map(|update| &*update.name).collect();
         let download = if updates.is_empty() { 0 } else { download(manager, system, &names) };
         let changed = packages::last_changes(manager);
@@ -107,13 +111,15 @@ impl Updates {
             items.push(item("Update all", about.join(" · "), "", PackageTask::Update, ""));
             let system = self.updates.iter().filter(|update| update.together).count();
             if system > 0 {
-                let about = format!("{}, always updated together", count(system));
+                let about = format!("{}, best updated together", count(system));
                 items.push(item("System", about, SYSTEM, PackageTask::UpdateSome, "System"));
             }
         }
         items.extend(self.updates.iter().filter(matching).map(|update| {
-            // These are only chosen through the row of the system.
-            let name = if update.together { "" } else { &update.name };
+            let name = match update.together {
+                true => &format!("{OF_SYSTEM}{}", update.name),
+                false => &update.name,
+            };
             let versions = update.versions.clone();
             item(&update.name, versions, name, PackageTask::UpdateSome, &update.source)
         }));
@@ -226,18 +232,26 @@ fn dnf_updates(format: &str, names: &[&str]) -> Result<String, String> {
 /// for the AUR. Without `names`, apt and dnf count everything.
 pub(crate) fn download(manager: Manager, system: bool, names: &[&str]) -> u64 {
     match manager {
-        Manager::Pacman if system => {
+        Manager::Pacman => {
+            let single: Vec<_> = names.iter().filter_map(|n| n.strip_prefix(OF_SYSTEM)).collect();
+            if !system && single.is_empty() {
+                return 0;
+            }
             // Where checkupdates leaves the lists.
             let folder = std::env::temp_dir().join(format!("checkup-db-{}", packages::user_id()));
             let folder = folder.to_string_lossy();
-            let mut arguments = vec!["-Sup", "--print-format", "%s"];
+            let what = if system { "-Sup" } else { "-Sp" };
+            let mut arguments = vec![what, "--print-format", "%s"];
             if Path::new(&*folder).is_dir() {
                 arguments.extend(["--dbpath", &folder]);
+            }
+            if !system {
+                arguments.push("--");
+                arguments.extend(single);
             }
             let sizes = ask("pacman", &arguments, &[]).unwrap_or_default();
             sizes.lines().filter_map(|size| size.parse::<u64>().ok()).sum()
         }
-        Manager::Pacman => 0,
         Manager::Apt => {
             let mut arguments = vec!["-qq", "--print-uris"];
             if names.is_empty() {
@@ -283,9 +297,9 @@ mod tests {
             rows,
             [
                 row("Update all", "", "3 packages · 2 MB to download · last checked 3 days ago"),
-                row("System", SYSTEM, "2 packages, always updated together"),
-                row("glibc", "", "2.44-1 → 2.44-2"),
-                row("foot", "", "1-1 → 1-2"),
+                row("System", SYSTEM, "2 packages, best updated together"),
+                row("glibc", "@glibc", "2.44-1 → 2.44-2"),
+                row("foot", "@foot", "1-1 → 1-2"),
                 row("zed-git", "zed-git", "r1-1 → r2-1"),
             ]
         );
