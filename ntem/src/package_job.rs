@@ -3,10 +3,11 @@
 //! The work is done by a second `ntem`, with `--package-job`, which goes on when
 //! the launcher is closed: stopping a package manager halfway can break things.
 //! `pkexec` lets the desktop ask for the password in a window of its own, so Ntem
-//! never sees it. The job runs in a terminal that nobody sees, as some package
+//! never sees it. What calls `sudo` by itself gets its answers from `job_root`.
+//! The job runs in a terminal that nobody sees, as some package
 //! managers want one.
 
-use crate::launch;
+use crate::{job_root, launch};
 use gio::{glib::Variant, prelude::*};
 use ntem_core::{packages, updates, PackageTask};
 use serde::{Deserialize, Serialize};
@@ -161,14 +162,21 @@ pub fn run() -> i32 {
     };
     let mut started = false;
     let (doing, done) = words(task, &name);
-    let line = packages::command_line(task, &name)
-        .and_then(|line| packages::window_line(&line).ok_or("This needs a terminal".to_string()));
-    let result = line.and_then(|line| {
-        give_reason(&line, &doing);
-        run_unseen(&line, || {
+    let result = packages::command_line(task, &name).and_then(|line| {
+        let agreed = || {
             started = true;
             report(&Report::Started);
-        })
+        };
+        match packages::window_line(&line) {
+            Some(line) => {
+                give_reason(line.trim_start_matches(packages::ASK), &doing);
+                let mut command = Command::new("sh");
+                // pkexec refuses shells that the system does not list.
+                command.args(["-c", &line]).env("SHELL", "/bin/sh");
+                run_unseen(command, false, agreed)
+            }
+            None => run_with_rights(&line, &doing, agreed),
+        }
     });
     match result {
         Err(error) if error == NO_WINDOW => {
@@ -194,26 +202,60 @@ pub fn run() -> i32 {
 }
 
 /// Omarchy's window can say what a command is for.
-fn give_reason(line: &str, doing: &str) {
-    if let Some(command) = line.strip_prefix(packages::ASK) {
-        let reason = format!("Ntem asks for this: {doing}");
-        let _ = Command::new("omarchy-shell")
-            .args(["-q", "omarchy.polkit", "expect", command.trim(), &reason])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
+fn give_reason(command: &str, doing: &str) {
+    let reason = format!("Ntem asks for this: {doing}");
+    let _ = Command::new("omarchy-shell")
+        .args(["-q", "omarchy.polkit", "expect", command.trim(), &reason])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
-fn run_unseen(line: &str, mut agreed: impl FnMut()) -> Result<(), String> {
-    let (screen, inside) = open_terminal()?;
-    let mut command = Command::new("sh");
-    command
-        .args(["-c", line])
-        .env("LC_ALL", "C.UTF-8")
-        // pkexec refuses shells that the system does not list.
+/// For what calls `sudo` time and again: asks once, and then answers each call.
+fn run_with_rights(line: &str, doing: &str, mut agreed: impl FnMut()) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("Could not start: {error}");
+    let program = job_root::own_path().ok_or("Could not find Ntem")?;
+    let (name, socket) = job_root::listen().map_err(failed)?;
+    give_reason(&format!("{} {}", program.display(), job_root::ALLOW), doing);
+    let mut words = packages::ASK.split(' ');
+    let mut rights = Command::new(words.next().unwrap_or_default())
+        .args(words)
+        .arg(program)
+        .arg(job_root::ALLOW)
         .env("SHELL", "/bin/sh")
+        .stdin(socket)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut answer = String::new();
+    if let Some(output) = rights.stdout.take() {
+        let _ = BufReader::new(output).read_line(&mut answer);
+    }
+    if answer.trim() != job_root::ALLOWED {
+        let mut said = String::new();
+        if let Some(mut errors) = rights.stderr.take() {
+            let _ = errors.read_to_string(&mut said);
+        }
+        let _ = rights.wait();
+        return Err(why_refused(&said));
+    }
+    agreed();
+    let result = run_unseen(job_root::command(line, &name), true, || {});
+    // It ends by itself, as the job is over.
+    let _ = rights.wait();
+    result
+}
+
+fn run_unseen(
+    mut command: Command,
+    mut started: bool,
+    mut agreed: impl FnMut(),
+) -> Result<(), String> {
+    let (screen, inside) = open_terminal()?;
+    command
+        .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
         .stdout(inside.try_clone().map_err(|error| error.to_string())?)
         .stderr(inside);
@@ -229,7 +271,6 @@ fn run_unseen(line: &str, mut agreed: impl FnMut()) -> Result<(), String> {
     let mut job = command.spawn().map_err(|error| format!("Could not start: {error}"))?;
     // Else this process keeps the inside open, and never sees the end.
     drop(command);
-    let mut started = false;
     let mut said = Vec::new();
     let mut buffer = [0; 4096];
     let mut screen = screen;
@@ -409,10 +450,15 @@ mod tests {
     #[test]
     fn hears_when_the_command_runs() {
         let mut agreed = 0;
-        assert_eq!(run_unseen("echo working; echo 'error: x'; false", || agreed += 1), Err("error: x".into()));
-        assert_eq!(run_unseen("true", || agreed += 10), Ok(()));
+        let run = |line: &str, agreed: &mut dyn FnMut()| {
+            let mut command = Command::new("sh");
+            command.args(["-c", line]);
+            run_unseen(command, false, agreed)
+        };
+        assert_eq!(run("echo working; echo 'error: x'; false", &mut || agreed += 1), Err("error: x".into()));
+        assert_eq!(run("true", &mut || agreed += 10), Ok(()));
         let refused = "echo 'Error executing command as another user: Request dismissed'; exit 126";
-        assert!(run_unseen(refused, || agreed += 100).is_err());
+        assert!(run(refused, &mut || agreed += 100).is_err());
         assert_eq!(agreed, 1);
     }
 

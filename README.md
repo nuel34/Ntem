@@ -18,7 +18,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - **Uninstall packages**, or `uninstall firefox`, lists what you have. `Tab` on any app offers “Uninstall” as well.
   - **Update packages**, or `update` and a space, lists what has a newer version. Press Enter to update everything, or tick packages with `Space` and update only those. On Arch and openSUSE Tumbleweed the packages of the system belong together, so ticking “System” for all of them is best; Ntem warns you when you take only some.
   - Ntem first shows how much it downloads or what else would be removed. Then **your system asks for your password in its own window, as it does for other programs; Ntem never sees it**. The rest happens in the background, and a notification tells you when it is done; you can close Ntem meanwhile.
-  - Packages from the AUR, and Omarchy's updates and installers, open in a terminal instead, where `sudo` asks. So does everything on desktops without a password window (a polkit agent).
+  - That one password is all you are asked, also for the AUR and Omarchy's updates. Only a few of Omarchy's installers ask questions of their own, so those open in a terminal. So does everything on desktops without a password window (a polkit agent).
   - **Arch and systems made from it**: `pacman`. With `yay` or `paru` installed, you can also search the AUR; this sends what you typed to its website, and only when you ask for it. Anyone can add packages there, so look at them first.
   - **Omarchy**: its own installers too, such as Steam or Signal, which also set the app up.
   - **Debian, Ubuntu and systems made from them**: `apt`.

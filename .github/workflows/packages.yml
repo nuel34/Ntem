@@ -38,7 +38,8 @@ jobs:
           mkdir dist
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" '${{ matrix.image }}' /src/packaging/build.sh
       - name: Install the package on a clean system and start it
-        run: docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" '${{ matrix.image }}' /src/packaging/check-install.sh
+        # Hiding sudo from a job takes rights that containers do not have by default.
+        run: docker run --rm --privileged -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" '${{ matrix.image }}' /src/packaging/check-install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}

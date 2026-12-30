@@ -38,6 +38,7 @@ install_files() { # root
     install -Dm644 packaging/ntem.desktop "$1/usr/share/applications/ntem.desktop"
     install -Dm644 ntem/icons/ntem.svg "$1/usr/share/icons/hicolor/scalable/apps/ntem.svg"
     install -Dm644 docs/extensions.md "$1/usr/share/doc/ntem/extensions.md"
+    install -Dm644 packaging/com.ntem.launcher.policy "$1/usr/share/polkit-1/actions/com.ntem.launcher.policy"
     install -Dm644 LICENSE "$1/usr/share/doc/ntem/copyright"
 }
 
@@ -97,6 +98,7 @@ cp -a /build/package/. %{buildroot}/
 /usr/bin/ntem
 /usr/share/applications/ntem.desktop
 /usr/share/icons/hicolor/scalable/apps/ntem.svg
+/usr/share/polkit-1/actions/com.ntem.launcher.policy
 /usr/share/doc/ntem
 EOF
     rpmbuild -bb --define "_rpmdir $out" --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \

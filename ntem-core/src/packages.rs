@@ -989,8 +989,8 @@ fn needing_in_rpm(text: &str) -> Vec<String> {
 pub const ASK: &str = "pkexec --disable-internal-agent";
 
 /// The command with that window in place of `sudo`, which asks once for all of
-/// it. The AUR and Omarchy's own programs call `sudo` time and again, so those
-/// need a terminal, where it asks once by itself.
+/// it. The AUR and Omarchy's own programs call `sudo` themselves, time and
+/// again, so those need more help.
 pub fn window_line(line: &str) -> Option<String> {
     let parts: Option<Vec<_>> = line.split(" && ").map(|part| part.strip_prefix("sudo ")).collect();
     Some(match parts?.as_slice() {
@@ -1000,12 +1000,10 @@ pub fn window_line(line: &str) -> Option<String> {
     })
 }
 
-/// Whether a change has to be made in a terminal.
+/// Whether a change has to be made in a terminal, as nothing else can ask.
 pub fn needs_terminal(task: PackageTask, name: &str) -> Result<bool, String> {
-    let line = command_line(task, name)?;
-    Ok(!terminal::is_installed("pkexec")
-        || window_line(&line).is_none()
-        || asks_questions(task, name))
+    command_line(task, name)?;
+    Ok(!terminal::is_installed("pkexec") || asks_questions(task, name))
 }
 
 /// Whether one of Omarchy's installers asks things, for which it needs a window.

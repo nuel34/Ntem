@@ -5,6 +5,7 @@ mod clipboard_events;
 mod clipboard_history;
 mod desktop;
 mod instance;
+mod job_root;
 mod launch;
 mod package_job;
 mod paste;
@@ -1265,6 +1266,12 @@ fn read_clipboard(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
 }
 
 fn main() {
+    // Within a job of its own, Ntem stands in for sudo.
+    let mut arguments = std::env::args_os();
+    let called = arguments.next().unwrap_or_default();
+    if std::path::Path::new(&called).file_name() == Some("sudo".as_ref()) {
+        std::process::exit(job_root::ask(arguments.collect()));
+    }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .init();
@@ -1276,6 +1283,8 @@ fn main() {
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
             package_job::ARGUMENT => std::process::exit(package_job::run()),
+            job_root::ALLOW => std::process::exit(job_root::allow()),
+            job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
             _ => {
                 eprintln!("Usage: ntem [--toggle | --background]");
                 eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");
