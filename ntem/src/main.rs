@@ -6,6 +6,7 @@ mod clipboard_history;
 mod desktop;
 mod instance;
 mod launch;
+mod paste;
 mod secret_clipboard;
 mod wifi;
 mod windows;
@@ -825,6 +826,26 @@ fn preview_text(text: &str) -> String {
 }
 
 #[tauri::command]
+fn can_paste() -> bool {
+    paste::is_possible()
+}
+
+async fn paste_copied(app: &tauri::AppHandle) -> Result<(), String> {
+    // The keyboard goes back to the other window once Ntem is out of the way.
+    if let Some(window) = app.get_webview_window("main") {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    let pasted = tauri::async_runtime::spawn_blocking(paste::into_active_window)
+        .await
+        .map_err(|error| format!("Paste task failed: {error}"))?;
+    // It is copied all the same, and there is no longer a window to say this in.
+    if let Err(error) = pasted {
+        tracing::warn!(%error, "Copied without pasting");
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -835,6 +856,8 @@ async fn launch_result(
     mut item: ResultItem,
     // Which of an app's other ways to open it, if not the usual one.
     action: Option<usize>,
+    // Whether to paste what this copies.
+    paste: Option<bool>,
     history: State<'_, ClipboardHistoryStore>,
     usage: State<'_, UsageStore>,
     index: State<'_, LauncherIndex>,
@@ -848,6 +871,9 @@ async fn launch_result(
     open_result(&app, item, history, index).await?;
     if let Err(error) = usage.record(&kind) {
         tracing::warn!(%error, "This item will not count as recently used");
+    }
+    if paste == Some(true) {
+        paste_copied(&app).await?;
     }
     Ok(())
 }
@@ -865,11 +891,25 @@ fn open_address(target: &str) -> Result<(), String> {
     }
 }
 
+/// On X11 the copy is gone once the program that made it lets go of the
+/// clipboard, so the last one is kept open.
+fn copy(
+    set: impl FnOnce(&mut Clipboard) -> Result<(), arboard::Error>,
+) -> Result<(), String> {
+    static KEPT: Mutex<Option<Clipboard>> = Mutex::new(None);
+    let copied = Clipboard::new().and_then(|mut clipboard| {
+        set(&mut clipboard)?;
+        if let Ok(mut kept) = KEPT.lock() {
+            *kept = Some(clipboard);
+        }
+        Ok(())
+    });
+    copied.map_err(|error| format!("Could not copy: {error}"))
+}
+
 async fn copy_text(text: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        Clipboard::new()
-            .and_then(|mut clipboard| clipboard.set_text(text))
-            .map_err(|error| format!("Could not copy: {error}"))
+        copy(|clipboard| clipboard.set_text(text))
     })
     .await
     .map_err(|error| format!("Clipboard task failed: {error}"))?
@@ -944,23 +984,20 @@ async fn open_result(
                 None
             };
             tauri::async_runtime::spawn_blocking(move || {
-                let mut clipboard = Clipboard::new()
-                    .map_err(|error| format!("Could not access system clipboard: {error}"))?;
-                match entry.content {
+                copy(|clipboard| match entry.content {
                     ClipboardContent::Text { text } => clipboard.set_text(text),
                     ClipboardContent::Html { html, text } => clipboard.set().html(html, text),
                     ClipboardContent::Files { paths } => clipboard.set().file_list(&paths),
                     ClipboardContent::Image { .. } => {
-                        let (width, height, bytes) = image_data
-                            .ok_or_else(|| "Clipboard image data is unavailable".to_string())?;
+                        let (width, height, bytes) =
+                            image_data.ok_or(arboard::Error::ContentNotAvailable)?;
                         clipboard.set_image(ImageData {
                             width,
                             height,
                             bytes: Cow::Owned(bytes),
                         })
                     }
-                }
-                .map_err(|error| format!("Could not copy clipboard item: {error}"))
+                })
             })
             .await
             .map_err(|error| format!("Clipboard task failed: {error}"))?
@@ -1273,6 +1310,7 @@ fn main() {
             turn_radio,
             search_file_contents,
             launch_result,
+            can_paste,
             quit
         ])
         .run(tauri::generate_context!())

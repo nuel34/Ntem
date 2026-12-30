@@ -15,7 +15,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Window switching** — pick “Switch windows” or type `window ` to go to an open window. Works on Hyprland, Sway and X11; other Wayland desktops, such as GNOME and KDE, do not let apps do this.
 - **Wi-Fi** — pick “Wi-Fi” or type `wifi ` to see the networks in reach, join or leave one, forget a saved one (`Tab`), or turn Wi-Fi off and on. Needs NetworkManager. Networks that ask for an account, such as at a university, have to be set up in the system settings once.
 - **Bluetooth** — pick “Bluetooth” or type `bt ` to connect or disconnect a paired device, see its battery, or turn Bluetooth off and on. New devices are paired in the system settings.
-- **Emoji** — pick “Emoji” or type `emoji fire`, and press Enter to copy it. The ones you use come first.
+- **Emoji** — pick “Emoji” or type `emoji fire`, and press Enter. The ones you use come first.
 - **Conversion** — answers show on a large card, as sums do. Type `10 km to miles`, `72 f in c` or `$20 to ghana cedis`. All 166 currencies work by code, symbol, name or country. Money uses [rates by Exchange Rate API](https://www.exchangerate-api.com), downloaded at most once a day and only when you convert money. The amount and currencies are not sent.
 - **File search** — on a screen of its own: pick “Find files”, type `file report`, or choose “Search files for …” under any search. It looks at names first and then inside text files up to 2 MB, in your home folder. Hidden and generated folders are left out, and PDF and office documents are found by name only. Nothing that is read is stored. It can be turned off in Settings.
 - **Brightness and volume controls** — enter `brightness 50%` or `volume 50%` in the launcher and press Enter to apply. Brightness uses `brightnessctl` or `light`; volume uses `wpctl`, `pactl`, or `amixer`.
@@ -32,7 +32,8 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Themes** — light, dark, or matching the desktop. On Omarchy, Ntem takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
-- **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
+- **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter on the one you want. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
+- **Pasting** — on Hyprland, Sway and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME and KDE, it is copied for you to paste. To only copy, press `Tab`, or turn off “Paste right away” in Settings.
 - **More actions** — press `Tab` on a result to open an app another way (such as Chrome’s “New Incognito Window”), pin it, show a file in its folder, copy its path, or delete a copied item.
 
 ---
@@ -134,6 +135,7 @@ Ntem/
 ├── ntem/               # Binary crate — entry point
 │   ├── src/main.rs      # Tauri host and UI commands
 │   ├── src/launch.rs    # Starts apps apart from Ntem, so they outlive it
+│   ├── src/paste.rs     # Presses the keys that paste
 │   ├── src/instance.rs  # Single running copy and `ntem --toggle`
 │   └── tauri.conf.json
 ├── ntem-core/          # Rust library — launcher engine, search, commands
