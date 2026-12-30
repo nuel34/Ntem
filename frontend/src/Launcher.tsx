@@ -136,12 +136,12 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
     skipsSystem &&
       "The system has updates too. If one of these stops working, update the system as well.",
     plan.withAur && waits("AUR") && "Omarchy updates your AUR packages along with the system.",
-    plan.download && `Downloads ${(plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
+    plan.download && `Downloads ${plan.download < 1e5 ? "less than 0.1" : (plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
     ((!takesSystem && takesAur) || (task === "update" && waits("AUR")) || (plan.withAur && waits("AUR"))) &&
       "The size of AUR packages can't be told beforehand.",
-    plan.asksQuestions
-      ? "This one asks questions, so it opens in a terminal."
-      : "This runs in the background. You can close Ntem, and it tells you when it is done.",
+    plan.needsTerminal
+      ? "This opens in a terminal, where your system asks for your password. Ntem never sees it."
+      : "Your system asks for your password in a window of its own, so Ntem never sees it. The rest runs in the background, and Ntem tells you when it is done.",
   ];
   const title = `${describe(item).action} ${item.title}`;
   return (
@@ -342,7 +342,7 @@ export default function Launcher({
   // The network whose password is being typed.
   const [joining, setJoining] = useState<string | null>(null);
   const [password, setPassword] = useState("");
-  // The change to the software that waits for the password.
+  // The change to the software that waits for a yes.
   const [change, setChange] = useState<{ item: ResultItem; plan: PackagePlan } | null>(null);
   const [progress, setProgress] = useState<PackageProgress | null>(null);
   const [passwordShown, setPasswordShown] = useState(false);
@@ -572,7 +572,7 @@ export default function Launcher({
     }
   }
 
-  /** Shows what a change to the software would do, and asks for the password. */
+  /** Shows what a change to the software would do, before it is made. */
   async function planChange(item: ResultItem) {
     if (latestBusy.current || !("Package" in item.kind)) return;
     const { task, name } = item.kind.Package;
@@ -592,17 +592,17 @@ export default function Launcher({
   async function makeChange() {
     if (!change || busy || !("Package" in change.item.kind)) return;
     const { task, name } = change.item.kind.Package;
-    const { asksQuestions, needsPassword } = change.plan;
-    if (needsPassword && !asksQuestions && !password) return;
-    setBusy(needsPassword && !asksQuestions ? "Checking the password…" : "Starting…");
+    setBusy(change.plan.needsTerminal ? "Starting…" : "Waiting for your permission…");
     setError("");
     try {
-      await api.changePackage(task, name, password);
+      const inTerminal = await api.changePackage(task, name);
       stopJoining();
-      if (asksQuestions) await getCurrentWindow().hide();
+      if (inTerminal) {
+        reset();
+        await getCurrentWindow().hide();
+      }
     } catch (reason) {
       setError(String(reason));
-      setPassword("");
     } finally {
       setBusy("");
     }
@@ -943,12 +943,7 @@ export default function Launcher({
     }
     return "Calculation" in item.kind ? "Calculator" : "";
   };
-  const asksPassword = Boolean(change?.plan.needsPassword && !change.plan.asksQuestions);
-  const passwordLabel = !change
-    ? `Password for ${joining}`
-    : asksPassword
-    ? "Your password"
-    : "Press Enter to go on";
+  const passwordLabel = change ? "Press Enter to go on" : `Password for ${joining}`;
   const searchesClipboard = view === "root" && /^clipboard\b/i.test(query.trim());
 
   return (
@@ -983,9 +978,9 @@ export default function Launcher({
               }
             }}
             placeholder={passwordLabel}
-            readOnly={busy !== "" || (change !== null && !asksPassword)}
+            readOnly={busy !== "" || change !== null}
             spellCheck={false}
-            type={passwordShown ? "text" : "password"}
+            type={passwordShown || change ? "text" : "password"}
             value={password}
           />
         ) : (
@@ -1014,7 +1009,6 @@ export default function Launcher({
                 ? VIEWS[view].placeholder
                 : (collapsed && error) || "Search apps and commands"
             }
-            // Else a password typed too early would be readable here.
             readOnly={busy !== ""}
             role="combobox"
             spellCheck={false}
@@ -1160,7 +1154,7 @@ export default function Launcher({
         {joining !== null || change ? (
           !busy && (
             <>
-              {(!change || asksPassword) && <button
+              {!change && <button
                 className="hint"
                 onClick={() => {
                   setPasswordShown(!passwordShown);

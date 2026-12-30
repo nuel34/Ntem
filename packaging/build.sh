@@ -65,7 +65,7 @@ Architecture: $(dpkg --print-architecture)
 Maintainer: nuel34 <nuel34@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, ca-certificates, curl, libayatana-appindicator3-1, libglib2.0-bin, xdg-utils
-Recommends: brightnessctl, wireplumber
+Recommends: brightnessctl, pkexec, wireplumber
 Suggests: network-manager, bluez
 Homepage: https://github.com/nuel34/Ntem
 Description: $summary
@@ -87,7 +87,7 @@ Summary: $summary
 License: MIT
 URL: https://github.com/nuel34/Ntem
 Requires: curl, libayatana-appindicator-gtk3, glib2, xdg-utils, hicolor-icon-theme
-Recommends: brightnessctl, wireplumber
+Recommends: brightnessctl, polkit, wireplumber
 Suggests: NetworkManager, bluez
 %description
 $summary.
