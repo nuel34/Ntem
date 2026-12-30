@@ -101,7 +101,7 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
-/** Stands for all packages of the system on Arch. Single ones start with one "@". */
+/** Stands for all packages of a system like Arch. Single ones start with one "@". */
 const SYSTEM = "@@system";
 
 /** What ticking an update stands for. */
@@ -130,7 +130,7 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
         others.length > 12 ? ` and ${others.length - 12} more` : ""
       }.`,
     takesPart &&
-      "On Arch, updating only part of the system can stop apps from working. If that happens, update the rest as well.",
+      "Updating only part of this system can stop apps from working. If that happens, update the rest as well.",
     skipsSystem &&
       "The system has updates too. If one of these stops working, update the system as well.",
     plan.withAur && waits("AUR") && "Omarchy updates your AUR packages along with the system.",
