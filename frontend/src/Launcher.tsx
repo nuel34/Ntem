@@ -11,6 +11,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.wifi": "wifi",
   "ntem.bluetooth": "bluetooth",
   "ntem.packages": "package",
+  "ntem.updates": "restart",
   "ntem.aur": "package",
   "ntem.windows": "windows",
   "ntem.emoji": "smile",
@@ -61,7 +62,8 @@ function describe({ kind }: ResultItem): Description {
   if ("Window" in kind) return { icon: "windows", label: "Window", action: "Switch" };
   if ("Package" in kind) {
     const { task, source } = kind.Package;
-    if (task === "update") return { icon: "restart", label: "System", action: "Update" };
+    if (task === "update") return { icon: "restart", label: "", action: "Update" };
+    if (task === "updateSome") return { icon: "package", label: source, action: "Update" };
     return task === "remove"
       ? { icon: "package", label: "Installed", action: "Remove" }
       : { icon: "package", label: source, action: "Install" };
@@ -98,10 +100,19 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
+/** What ticking an update stands for: all of Arch's system packages share one. */
+function tickName(item: ResultItem) {
+  if (!("Package" in item.kind)) return "";
+  return item.kind.Package.task === "updateSome" ? item.kind.Package.name : "";
+}
+
 /** What is about to change, as there is no terminal to show it. */
-function Change({ item, plan }: { item: ResultItem; plan: PackagePlan }) {
+function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; listed: ResultItem[] }) {
   if (!("Package" in item.kind)) return null;
-  const { task } = item.kind.Package;
+  const { task, name } = item.kind.Package;
+  const waits = (source: string) =>
+    listed.some(({ kind }) => "Package" in kind && kind.Package.source === source);
+  const skipsSystem = task === "updateSome" && !name.split(" ").includes("@system") && waits("System");
   const others = plan.alsoRemoved;
   const notes = [
     task === "installAur" &&
@@ -110,12 +121,17 @@ function Change({ item, plan }: { item: ResultItem; plan: PackagePlan }) {
       `This also removes ${others.slice(0, 12).join(", ")}${
         others.length > 12 ? ` and ${others.length - 12} more` : ""
       }.`,
+    skipsSystem &&
+      "The system has updates too. If one of these stops working, update the system as well.",
+    plan.withAur && waits("AUR") && "Omarchy updates your AUR packages along with the system.",
     plan.download && `Downloads ${(plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
+    (skipsSystem || (task === "update" && waits("AUR")) || (plan.withAur && waits("AUR"))) &&
+      "The size of AUR packages can't be told beforehand.",
     plan.asksQuestions
       ? "This one asks questions, so it opens in a terminal."
       : "This runs in the background. You can close Ntem, and it tells you when it is done.",
   ];
-  const title = task === "update" ? item.title : `${describe(item).action} ${item.title}`;
+  const title = `${describe(item).action} ${item.title}`;
   return (
     <div className="tips">
       <h2 className="group">{title}</h2>
@@ -124,7 +140,7 @@ function Change({ item, plan }: { item: ResultItem; plan: PackagePlan }) {
   );
 }
 
-type View = "root" | "files" | "packages" | "uninstall" | "windows" | "emoji" | "wifi" | "bluetooth";
+type View = "root" | "files" | "packages" | "uninstall" | "updates" | "windows" | "emoji" | "wifi" | "bluetooth";
 
 const VIEWS: Record<
   Exclude<View, "root">,
@@ -153,6 +169,12 @@ const VIEWS: Record<
     placeholder: "Search what is installed, to remove it",
     empty: "",
     search: api.searchInstalled,
+  },
+  updates: {
+    typed: /^updates?\s(.*)$/i,
+    placeholder: "Search the updates",
+    empty: "Everything is up to date.",
+    search: api.searchUpdates,
   },
   windows: {
     typed: /^windows?\s(.*)$/i,
@@ -319,6 +341,7 @@ export default function Launcher({
   useEffect(() => {
     const stop = listen<PackageProgress>("ntem://packages", ({ payload }) => {
       setProgress(payload.running ? payload : null);
+      setTicked([]);
       if (payload.failed) setError(payload.message);
       // What is installed has changed.
       if (!payload.running) setShown((count) => count + 1);
@@ -327,7 +350,11 @@ export default function Launcher({
   }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const items = found?.items ?? [];
+  // Finding updates takes seconds, in which the last list has no place here.
+  const findsUpdates = view === "updates" && found?.view !== "updates";
+  const items = findsUpdates ? [] : found?.items ?? [];
+  // The updates chosen one by one.
+  const [ticked, setTicked] = useState<string[]>([]);
   const current = items[selected];
   // For lists that refresh by themselves, to stay on the same item.
   const latest = useRef({ found, current });
@@ -358,7 +385,7 @@ export default function Launcher({
             if (cancelled) return;
             const before = latest.current;
             const refreshed =
-              (view === "wifi" || view === "bluetooth") &&
+              (view === "wifi" || view === "bluetooth" || view === "updates") &&
               before.found?.view === view &&
               before.found.query === query;
             const place = refreshed
@@ -451,6 +478,7 @@ export default function Launcher({
 
   function openView(next: View, text: string) {
     setView(next);
+    setTicked([]);
     changeQuery(text);
   }
 
@@ -571,6 +599,7 @@ export default function Launcher({
   function reset() {
     stopJoining();
     setView("root");
+    setTicked([]);
     changeQuery("");
     setBrowsing(false);
   }
@@ -594,6 +623,7 @@ export default function Launcher({
       if (id === "ntem.quit") return void api.quit();
       if (id === "ntem.files") return openView("files", "");
       if (id === "ntem.packages") return openView("packages", "");
+      if (id === "ntem.updates") return openView("updates", "");
       if (id.startsWith("ntem.packages:")) {
         return openView("packages", id.slice("ntem.packages:".length));
       }
@@ -733,7 +763,30 @@ export default function Launcher({
     }
   }
 
+  /** Ticks an update, or takes the tick away. */
+  function tick(name: string) {
+    setTicked((names) =>
+      names.includes(name) ? names.filter((other) => other !== name) : [...names, name],
+    );
+  }
+
+  /** Updates what is ticked, or everything. */
+  function update() {
+    const some = ticked.length > 0;
+    const title = !some
+      ? "everything"
+      : ticked.map((name) => (name === "@system" ? "the system" : name)).join(", ");
+    void planChange({
+      title,
+      subtitle: null,
+      kind: {
+        Package: { name: ticked.join(" "), task: some ? "updateSome" : "update", source: "" },
+      },
+    });
+  }
+
   function choose(item: ResultItem) {
+    if (view === "updates") return update();
     if (questionFor(item) && !confirming) {
       setConfirming(true);
       return;
@@ -790,7 +843,11 @@ export default function Launcher({
       if (collapsed) setBrowsing(true);
       else if (items.length > 0) select((selected + step + items.length) % items.length);
     };
-    if (event.key === "ArrowDown") move(1);
+    if (event.key === " " && view === "updates") {
+      event.preventDefault();
+      const name = current && tickName(current);
+      if (name && !event.repeat) tick(name);
+    } else if (event.key === "ArrowDown") move(1);
     else if (event.key === "ArrowUp") move(-1);
     else if (event.key === "Enter") {
       event.preventDefault();
@@ -823,6 +880,11 @@ export default function Launcher({
       return !found.query.trim() && "Package" in item.kind && item.kind.Package.task === "remove"
         ? "Installed"
         : "";
+    }
+    if (found?.view === "updates") {
+      if (!("Package" in item.kind)) return "";
+      const { source } = item.kind.Package;
+      return source === "System" ? "System, updated together" : source;
     }
     if (home) {
       if (commandId(item).startsWith("ntem.")) return "Ntem";
@@ -891,7 +953,7 @@ export default function Launcher({
               const text = event.target.value;
               // "file report" typed in the main search goes straight there.
               for (const [name, { typed }] of Object.entries(VIEWS)) {
-                if ((name === "packages" || name === "uninstall") && !managesPackages) continue;
+                if (["packages", "uninstall", "updates"].includes(name) && !managesPackages) continue;
                 const match = view === "root" && typed.exec(text);
                 if (match) return openView(name as View, match[1]);
               }
@@ -903,6 +965,8 @@ export default function Launcher({
                 ? VIEWS[view].placeholder
                 : (collapsed && error) || "Search apps and commands"
             }
+            // Else a password typed too early would be readable here.
+            readOnly={busy !== ""}
             role="combobox"
             spellCheck={false}
             value={query}
@@ -922,7 +986,7 @@ export default function Launcher({
       </div>
 
       <div className="results" hidden={collapsed} id="results" ref={listRef} role="listbox">
-        {change && <Change {...change} />}
+        {change && <Change {...change} listed={items} />}
         {!change && actions && current && (
           <>
             <h2 className="group">{current.title}</h2>
@@ -963,7 +1027,11 @@ export default function Launcher({
                 className={"Calculation" in item.kind ? "calculation" : "result"}
                 id={`result-${index}`}
                 onClick={() => {
-                  if (index === selected) choose(item);
+                  const name = view === "updates" && tickName(item);
+                  if (name) {
+                    select(index);
+                    tick(name);
+                  } else if (index === selected) choose(item);
                   else {
                     select(index);
                     if (!questionFor(item)) void activate(item);
@@ -978,7 +1046,15 @@ export default function Launcher({
                   <Calculation {...item.kind.Calculation} answer={item.title} note={item.subtitle} />
                 ) : (
                   <>
-                    <ResultIcon fallback={icon} item={item} />
+                    {tickName(item) ? (
+                      <span
+                        aria-label={ticked.includes(tickName(item)) ? "Ticked" : "Not ticked"}
+                        className={ticked.includes(tickName(item)) ? "tick on" : "tick"}
+                        role="img"
+                      />
+                    ) : (
+                      <ResultIcon fallback={icon} item={item} />
+                    )}
                     <span className="result-title">{item.title}</span>
                     <span className="result-subtitle">{item.subtitle}</span>
                     <span className="result-label">{label}</span>
@@ -989,7 +1065,7 @@ export default function Launcher({
           );
         })}
 
-        {!actions && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
+        {!actions && !change && !findsUpdates && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
           <div className="tips">
             <h2 className="group">Try typing</h2>
             {[
@@ -1006,7 +1082,7 @@ export default function Launcher({
           </div>
         )}
 
-        {found && !home && !error && items.length === 0 && reading !== "busy" && (
+        {found && !findsUpdates && !home && !error && items.length === 0 && reading !== "busy" && (
           <p className="empty">
             {searchesClipboard
               ? "Nothing copied yet that matches."
@@ -1027,6 +1103,7 @@ export default function Launcher({
             busy ||
             (scanning && "Looking for networks…") ||
             (!change && progress?.message) ||
+            (findsUpdates && !error && "Looking for updates…") ||
             (reading === "busy" && "Looking inside files…") ||
             (reading === "partial" && "Not every file was read. Type more to narrow it down.") ||
             ""}
@@ -1057,8 +1134,17 @@ export default function Launcher({
           current &&
           !confirming && (
             <>
+              {view === "updates" && tickName(current) && (
+                <span className="hint">
+                  {ticked.includes(tickName(current)) ? "Untick" : "Tick"} <kbd>Space</kbd>
+                </span>
+              )}
               <span className="hint">
-                {pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
+                {view === "updates"
+                  ? ticked.length > 0
+                    ? "Update ticked"
+                    : "Update all"
+                  : pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
               </span>
               {moreActions(current).length > 0 && (
                 <button className="hint" onClick={openActions} type="button">

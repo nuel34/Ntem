@@ -16,6 +16,7 @@ pub mod snippets;
 pub mod system_control;
 pub mod terminal;
 pub mod usage;
+pub mod updates;
 pub mod web_search;
 
 /// A single result item shown in the launcher.
@@ -37,7 +38,10 @@ pub enum PackageTask {
     InstallAur,
     InstallOmarchy,
     Remove,
+    /// Everything there is.
     Update,
+    /// Only the packages named, with spaces between them.
+    UpdateSome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

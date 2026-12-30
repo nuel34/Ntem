@@ -40,6 +40,7 @@ use ntem_core::{
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
     packages::{self, Catalogue},
+    updates::Updates,
     rank::Ranker,
     snippets::{Snippet, SnippetStore},
     terminal, units,
@@ -70,6 +71,7 @@ struct LauncherIndex {
     latest_query: Mutex<String>,
     /// Read when it is first needed.
     packages: Mutex<Option<Arc<Catalogue>>>,
+    updates: Mutex<Option<Updates>>,
     refreshing: AtomicBool,
 }
 
@@ -452,6 +454,23 @@ fn search_packages(
 }
 
 #[tauri::command(async)]
+fn search_updates(
+    query: String,
+    index: State<'_, LauncherIndex>,
+) -> Result<Vec<ResultItem>, String> {
+    // Whoever asks meanwhile waits for the same answer.
+    let mut kept = index
+        .updates
+        .lock()
+        .map_err(|_| "Update lock was poisoned".to_string())?;
+    if !kept.as_ref().is_some_and(Updates::is_current) {
+        *kept = None;
+        *kept = Some(Updates::read()?);
+    }
+    Ok(kept.as_ref().map_or(Vec::new(), |updates| updates.search(&query)))
+}
+
+#[tauri::command(async)]
 fn search_aur(query: String, index: State<'_, LauncherIndex>) -> Result<Vec<ResultItem>, String> {
     catalogue(&index)?.search_aur(&query, 50)
 }
@@ -467,9 +486,17 @@ struct PackagePlan {
 
 /// What to show before a change to the software.
 #[tauri::command(async)]
-fn plan_package(task: PackageTask, name: String) -> Result<PackagePlan, String> {
+fn plan_package(
+    task: PackageTask,
+    name: String,
+    index: State<'_, LauncherIndex>,
+) -> Result<PackagePlan, String> {
+    let updating = matches!(task, PackageTask::Update | PackageTask::UpdateSome);
+    let known = updating
+        .then(|| index.updates.lock().ok()?.as_ref()?.known_download(task, &name))
+        .flatten();
     Ok(PackagePlan {
-        plan: packages::plan(task, &name)?,
+        plan: packages::plan(task, &name, known)?,
         needs_password: package_job::needs_password(),
         asks_questions: packages::asks_questions(task, &name),
     })
@@ -1273,7 +1300,7 @@ fn main() {
     let mut commands = builtin_commands();
     if !packages::supported() {
         commands.retain(|item| {
-            !matches!(&item.kind, ResultKind::Command { id } if id == "ntem.packages")
+            !matches!(&item.kind, ResultKind::Command { id } if id == "ntem.packages" || id == "ntem.updates")
         });
     }
     // Whether the tray or a second `ntem` can show the window again.
@@ -1291,6 +1318,7 @@ fn main() {
             extensions: RwLock::default(),
             latest_query: Mutex::default(),
             packages: Mutex::default(),
+            updates: Mutex::default(),
             refreshing: AtomicBool::new(false),
         })
         .setup(move |app| {
@@ -1407,6 +1435,7 @@ fn main() {
             can_manage_packages,
             search_packages,
             search_aur,
+            search_updates,
             package_of_app,
             plan_package,
             change_package,

@@ -301,6 +301,18 @@ main:has(.collapsed) {
   color: var(--fg);
   text-align: left;
 }
+.tick {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 6px;
+  border: 1.5px solid var(--muted);
+  border-radius: 5px;
+}
+.tick.on {
+  background: var(--fg);
+  border-color: var(--fg);
+}
 .change-note {
   margin: 0;
   padding: 6px 10px;

@@ -8,7 +8,7 @@
 
 use crate::launch;
 use gio::{glib::Variant, prelude::*};
-use ntem_core::{packages, PackageTask};
+use ntem_core::{packages, updates, PackageTask};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -158,6 +158,16 @@ fn words(task: PackageTask, name: &str) -> (String, String) {
         PackageTask::Update => {
             ("Updating everything".to_string(), "Everything is up to date".to_string())
         }
+        PackageTask::UpdateSome => {
+            let what = match name.split(' ').count() {
+                _ if name.split(' ').any(|word| word == updates::SYSTEM) => "The system".to_string(),
+                1 => name.to_string(),
+                count => format!("{count} packages"),
+            };
+            let verb = if what.ends_with("packages") { "were" } else { "was" };
+            let doing = format!("Updating {}", what.replace("The", "the"));
+            (doing, format!("{what} {verb} updated"))
+        }
         PackageTask::Remove => (format!("Removing {short}"), format!("{short} was removed")),
         _ => (format!("Installing {short}"), format!("{short} was installed")),
     }
@@ -189,7 +199,9 @@ pub fn run() -> i32 {
     match result {
         Ok(()) => {
             report(&Report::Done);
-            notify(&done, "");
+            let updated = matches!(task, PackageTask::Update | PackageTask::UpdateSome);
+            let restart = updated && needs_restart();
+            notify(&done, if restart { "Restart the computer to finish" } else { "" });
             0
         }
         Err(error) => {
@@ -345,6 +357,17 @@ fn without_colours(line: &str) -> String {
     clean
 }
 
+/// Debian and Omarchy leave a note. Arch removes what belongs to the old kernel.
+fn needs_restart() -> bool {
+    let home = std::env::var_os("HOME").unwrap_or_default();
+    let note = std::path::Path::new(&home).join(".local/state/omarchy/reboot-required");
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let modules = std::path::Path::new("/usr/lib/modules");
+    note.exists()
+        || std::path::Path::new("/run/reboot-required").exists()
+        || modules.is_dir() && !modules.join(kernel.trim()).exists()
+}
+
 fn notify(title: &str, text: &str) {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
@@ -390,6 +413,9 @@ mod tests {
     #[test]
     fn names_the_job() {
         assert_eq!(words(PackageTask::InstallOmarchy, "service signal").0, "Installing signal");
+        assert_eq!(words(PackageTask::UpdateSome, "foot").1, "foot was updated");
+        assert_eq!(words(PackageTask::UpdateSome, "a b").1, "2 packages were updated");
+        assert_eq!(words(PackageTask::UpdateSome, "@system a").0, "Updating the system");
         assert_eq!(words(PackageTask::Remove, "foot").1, "foot was removed");
     }
 }

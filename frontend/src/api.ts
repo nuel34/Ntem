@@ -110,6 +110,7 @@ export const api = {
     invoke<ResultItem[]>("search_packages", { query, installed: false }),
   searchInstalled: (query: string) =>
     invoke<ResultItem[]>("search_packages", { query, installed: true }),
+  searchUpdates: (query: string) => invoke<ResultItem[]>("search_updates", { query }),
   searchAur: (query: string) => invoke<ResultItem[]>("search_aur", { query }),
   planPackage: (task: PackageTask, name: string) =>
     invoke<PackagePlan>("plan_package", { task, name }),
@@ -138,13 +139,15 @@ export const api = {
 
 const icons = new Map<string, Promise<string | null>>();
 
-export type PackageTask = "install" | "installAur" | "installOmarchy" | "remove" | "update";
+export type PackageTask = "install" | "installAur" | "installOmarchy" | "remove" | "update" | "updateSome";
 
 /** What there is to know before a change to the software. */
 export interface PackagePlan {
   alsoRemoved: string[];
   /** In bytes, where that can be told. */
   download: number | null;
+  /** Updating the system takes the AUR along, whether it was chosen or not. */
+  withAur: boolean;
   needsPassword: boolean;
   /** It then runs in a terminal, to be answered there. */
   asksQuestions: boolean;
