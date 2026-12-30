@@ -682,18 +682,15 @@ fn removed_with(manager: Manager, name: &str) -> Result<Vec<String>, String> {
                 .map(|other| other.trim().to_string())
                 .collect();
             needing.dedup();
-            Err(match needing.as_slice() {
-                [] => format!("{name} can't be removed"),
-                [one] => format!("{name} can't be removed: {one} needs it"),
-                [one, others @ ..] => {
-                    format!("{name} can't be removed: {one} and {} more need it", others.len())
-                }
-            })
+            Err(cannot_remove(name, &needing))
         }
         Manager::Apt => {
             let (works, text) = ask("apt-get", &["-s", "remove", "--", name])?;
+            if text.contains("essential packages will be removed") {
+                return Err(format!("{name} can't be removed: the system does not work without it"));
+            }
             if !works {
-                return Err(format!("{name} can't be removed"));
+                return Err(cannot_remove(name, &needing_in_apt(&text, name)));
             }
             let removed = text.lines().filter_map(|line| line.strip_prefix("Remv "));
             Ok(removed.filter_map(|line| line.split(' ').next()).map(String::from).collect())
@@ -717,6 +714,25 @@ fn removed_with(manager: Manager, name: &str) -> Result<Vec<String>, String> {
             }
         }
     }
+}
+
+fn cannot_remove(name: &str, needing: &[String]) -> String {
+    match needing {
+        [] => format!("{name} can't be removed"),
+        [one] => format!("{name} can't be removed: {one} needs it"),
+        [one, others @ ..] => {
+            format!("{name} can't be removed: {one} and {} more need it", others.len())
+        }
+    }
+}
+
+/// Finds " other : Depends: name (>= 1) but it is not going to be installed".
+fn needing_in_apt(text: &str, name: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.split_once(" : Depends: "))
+        .filter(|(_, needed)| needed.split(' ').next() == Some(name))
+        .map(|(other, _)| other.trim().to_string())
+        .collect()
 }
 
 /// Finds "… is needed by (installed) name-version-release.arch".
@@ -921,6 +937,9 @@ local/firefox 160.0-1
         assert_eq!(needing_in_rpm(rpm), ["foo-bar"]);
         let apt = "'https://x/a.deb' a_1.deb 100 SHA256:0\n'https://x/b.deb' b_1.deb 20 SHA256:0\n";
         assert_eq!(download_of_apt(apt), 120);
+        let apt = " dpkg : Depends: tar (>= 1.28-1) but it is not going to be installed\n       Recommends: x\n";
+        let needing = needing_in_apt(apt, "tar");
+        assert_eq!(cannot_remove("tar", &needing), "tar can't be removed: dpkg needs it");
     }
 
     #[test]
@@ -983,7 +1002,7 @@ local/firefox 160.0-1
         assert_eq!(owner_of(Path::new("/usr/bin/bash")).as_deref(), Some("bash"));
         assert_eq!(owner_of(Path::new("/nonexistent")), None);
         // Much needs these, so they can't go alone. apt sees bash as a given.
-        let needed = if Manager::here() == Some(Manager::Apt) { "make" } else { "bash" };
+        let needed = if Manager::here() == Some(Manager::Apt) { "dpkg-dev" } else { "bash" };
         let removal = plan(PackageTask::Remove, needed, None);
         println!("removing {needed}: {removal:?}");
         assert!(removal.map_or_else(|error| error.contains("need"), |plan| !plan.also_removed.is_empty()));

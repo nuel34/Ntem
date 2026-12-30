@@ -78,7 +78,12 @@ mod tests {
         assert!(!send(&path, Request::Toggle));
 
         drop(UnixListener::bind(&path).unwrap());
-        assert!(!send(&path, Request::Toggle));
+        // A program that another test starts just now can hold it open a moment.
+        let started = std::time::Instant::now();
+        while send(&path, Request::Toggle) {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         let (tx, rx) = mpsc::channel();
         listen(&path, move |request| tx.send(request).unwrap()).unwrap();
