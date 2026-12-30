@@ -111,12 +111,21 @@ export const api = {
   searchFiles: (query: string) => invoke<ResultItem[]>("search_files", { query }),
   searchContents: (query: string) =>
     invoke<{ items: ResultItem[]; complete: boolean }>("search_file_contents", { query }),
-  /** `action` is the place of one of an app's `actions`. */
-  launch: (item: ResultItem, action?: number) => invoke("launch_result", { item, action }),
+  /** `action` is the place of one of an app's `actions`; `paste` also pastes what is copied. */
+  launch: (item: ResultItem, how: { action?: number; paste?: boolean } = {}) =>
+    invoke("launch_result", { item, ...how }),
   quit: () => invoke("quit"),
 };
 
 const icons = new Map<string, Promise<string | null>>();
+
+let pasting: Promise<boolean> | undefined;
+
+/** Whether Ntem can paste on this desktop. It stays the same, so it is asked once. */
+export function canPaste() {
+  pasting ??= invoke<boolean>("can_paste").catch(() => false);
+  return pasting;
+}
 
 /** An app's icon, asked for once and then remembered. */
 export function appIcon(name: string) {

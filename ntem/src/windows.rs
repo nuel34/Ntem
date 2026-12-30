@@ -16,6 +16,13 @@ pub struct Window {
     pub app: String,
 }
 
+/// The window that has the keyboard.
+#[derive(Debug, PartialEq)]
+pub struct ActiveWindow {
+    pub app: String,
+    pub pid: Option<u32>,
+}
+
 enum Desktop {
     Hyprland,
     Sway,
@@ -32,6 +39,18 @@ fn desktop() -> Option<Desktop> {
         Some(Desktop::X11)
     } else {
         None
+    }
+}
+
+pub fn can_list() -> bool {
+    desktop().is_some()
+}
+
+pub fn active() -> Option<ActiveWindow> {
+    match desktop()? {
+        Desktop::Hyprland => active_on_hyprland(&run("hyprctl", &["activewindow", "-j"]).ok()?),
+        Desktop::Sway => active_on_sway(&run("swaymsg", &["-r", "-t", "get_tree"]).ok()?),
+        Desktop::X11 => active_on_x11().ok().flatten(),
     }
 }
 
@@ -106,17 +125,42 @@ fn from_hyprland(json: &str) -> Vec<Window> {
         .collect()
 }
 
+fn pid(value: &Value) -> Option<u32> {
+    value.as_u64().and_then(|pid| pid.try_into().ok())
+}
+
+fn active_on_hyprland(json: &str) -> Option<ActiveWindow> {
+    let window: Value = serde_json::from_str(json).ok()?;
+    let app = window["class"].as_str()?.to_string();
+    Some(ActiveWindow { app, pid: pid(&window["pid"]) })
+}
+
+fn active_on_sway(json: &str) -> Option<ActiveWindow> {
+    fn find(node: &Value) -> Option<ActiveWindow> {
+        if node["focused"] == true && node["pid"].is_number() {
+            return Some(ActiveWindow { app: sway_app(node), pid: pid(&node["pid"]) });
+        }
+        ["nodes", "floating_nodes"]
+            .iter()
+            .flat_map(|list| node[*list].as_array().into_iter().flatten())
+            .find_map(find)
+    }
+    find(&serde_json::from_str(json).ok()?)
+}
+
+fn sway_app(node: &Value) -> String {
+    let app = node["app_id"].as_str();
+    app.or(node["window_properties"]["class"].as_str()).unwrap_or_default().to_string()
+}
+
 fn from_sway(json: &str) -> Vec<Window> {
     fn collect(node: &Value, windows: &mut Vec<Window>) {
         // Workspaces have a name too, but only windows have a process.
         if let (true, Some(id)) = (node["pid"].is_number(), node["id"].as_u64()) {
-            let app = node["app_id"]
-                .as_str()
-                .or(node["window_properties"]["class"].as_str());
             windows.push(Window {
                 id: id.to_string(),
                 title: text(&node["name"]),
-                app: app.unwrap_or_default().to_string(),
+                app: sway_app(node),
             });
         }
         for list in ["nodes", "floating_nodes"] {
@@ -132,6 +176,26 @@ fn from_sway(json: &str) -> Vec<Window> {
 
 fn atom(connection: &RustConnection, name: &str) -> Result<u32, Box<dyn Error>> {
     Ok(connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
+}
+
+fn active_on_x11() -> Result<Option<ActiveWindow>, Box<dyn Error>> {
+    let (connection, screen) = x11rb::connect(None)?;
+    let root = connection.setup().roots[screen].root;
+    let read = |window: XWindow, property: u32| -> Result<_, Box<dyn Error>> {
+        Ok(connection.get_property(false, window, property, AtomEnum::ANY, 0, 1024)?.reply()?)
+    };
+    let first = |window, name| -> Result<Option<u32>, Box<dyn Error>> {
+        Ok(read(window, atom(&connection, name)?)?.value32().and_then(|mut all| all.next()))
+    };
+    let Some(window) = first(root, "_NET_ACTIVE_WINDOW")?.filter(|window| *window != 0) else {
+        return Ok(None);
+    };
+    let class = read(window, AtomEnum::WM_CLASS.into())?.value;
+    let app = class.split(|byte| *byte == 0).nth(1).unwrap_or_default();
+    Ok(Some(ActiveWindow {
+        app: String::from_utf8_lossy(app).into_owned(),
+        pid: first(window, "_NET_WM_PID")?,
+    }))
 }
 
 fn from_x11() -> Result<Vec<Window>, Box<dyn Error>> {
@@ -207,6 +271,13 @@ mod tests {
             {"id":5,"pid":9,"name":"Notes","app_id":"foot"}],"floating_nodes":[
             {"id":6,"pid":8,"name":"Old","app_id":null,"window_properties":{"class":"XTerm"}}]}]}"#;
         assert_eq!(from_sway(sway), [window("5", "Notes", "foot"), window("6", "Old", "XTerm")]);
+        let focused = |app: &str, pid| Some(ActiveWindow { app: app.into(), pid: Some(pid) });
+        let one = r#"{"address":"0xa","class":"foot","pid":7}"#;
+        assert_eq!(active_on_hyprland(one), focused("foot", 7));
+        assert_eq!(active_on_hyprland("{}"), None);
+        assert_eq!(active_on_sway(sway), None);
+        let sway = sway.replace(r#""pid":8,"#, r#""pid":8,"focused":true,"#);
+        assert_eq!(active_on_sway(&sway), focused("XTerm", 8));
         assert!(switch_to("0xa\" })").is_err());
     }
 

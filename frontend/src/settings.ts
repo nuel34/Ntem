@@ -19,6 +19,8 @@ export type AppSettings = {
     maxItems: ClipboardMaxItems;
   };
   searchFiles: boolean;
+  /** Paste copied items, emoji and snippets at once, not only copy them. */
+  pasteDirectly: boolean;
   layout: Layout;
   webShortcuts: WebShortcut[];
   /** The commands of apps that always come first, in order. */

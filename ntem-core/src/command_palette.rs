@@ -8,11 +8,11 @@ pub fn builtin_commands() -> Vec<ResultItem> {
     [
         ("ntem.files", "Find files", "By name or by what is inside"),
         ("ntem.windows", "Switch windows", "Go to a window that is open"),
-        ("ntem.emoji", "Emoji", "Find one by name and copy it"),
+        ("ntem.emoji", "Emoji", "Find one by name"),
         ("ntem.wifi", "Wi-Fi", "Join or leave a network"),
         ("ntem.bluetooth", "Bluetooth", "Connect or disconnect a device"),
         ("ntem.clipboard", "Clipboard history", "Find something you copied"),
-        ("ntem.snippets", "Snippets", "Copy saved text"),
+        ("ntem.snippets", "Snippets", "Use saved text"),
         ("ntem.settings", "Ntem settings", "Shortcut, theme, clipboard and snippets"),
         ("ntem.quit", "Quit Ntem", "Clipboard history and the shortcut stop too"),
         ("system.lock", "Lock screen", "Lock this session"),

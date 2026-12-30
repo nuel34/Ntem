@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIcon, type ResultItem } from "./api";
+import { api, appIcon, canPaste, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
 import type { AppSettings } from "./settings";
 
@@ -148,6 +148,10 @@ const CONTENTS_MIN_LENGTH = 3;
 const lookUp = (view: View, query: string) =>
   view === "root" ? api.search(query) : VIEWS[view].search(query);
 
+/** What Enter copies in order to be pasted somewhere. */
+const isForPasting = ({ kind }: ResultItem) =>
+  "ClipboardHistory" in kind || "Emoji" in kind || "Snippet" in kind;
+
 const pathOf = ({ kind }: ResultItem) => ("File" in kind ? kind.File.path : "");
 
 type Action = {
@@ -257,6 +261,9 @@ export default function Launcher({
   const upToDate = found?.query === query && found.view === view;
   const latestBusy = useRef("");
   latestBusy.current = busy;
+  const [pasteWorks, setPasteWorks] = useState(false);
+  useEffect(() => void canPaste().then(setPasteWorks), []);
+  const pastes = pasteWorks && settings.pasteDirectly;
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const items = found?.items ?? [];
@@ -479,14 +486,14 @@ export default function Launcher({
       if (id.startsWith("type:")) return changeQuery(id.slice(5));
       if (id === "ntem.snippets") return changeQuery("snippets ");
       try {
-        await api.launch(item);
+        await api.launch(item, { paste: pastes && isForPasting(item) });
         reset();
         await getCurrentWindow().hide();
       } catch (reason) {
         setError(String(reason));
       }
     },
-    [onChange, onOpenSettings],
+    [onChange, onOpenSettings, pastes],
   );
 
   /** What else can be done with a result, besides what Enter does. */
@@ -501,7 +508,7 @@ export default function Launcher({
           label: name,
           icon: "app",
           closes: true,
-          run: () => api.launch(item, index),
+          run: () => api.launch(item, { action: index }),
         })),
         {
           label: pinned ? "Unpin" : "Pin to the top",
@@ -538,9 +545,22 @@ export default function Launcher({
         },
       ];
     }
+    // The one of the two that Enter does not do.
+    const other: Action[] =
+      pasteWorks && isForPasting(item)
+        ? [
+            {
+              label: pastes ? "Copy without pasting" : "Paste",
+              icon: "clipboard",
+              closes: true,
+              run: () => api.launch(item, { paste: !pastes }),
+            },
+          ]
+        : [];
     if ("ClipboardHistory" in kind) {
       const { id } = kind.ClipboardHistory;
       return [
+        ...other,
         {
           label: "Delete from history",
           icon: "delete",
@@ -549,7 +569,7 @@ export default function Launcher({
         },
       ];
     }
-    return [];
+    return other;
   }
 
   function openActions() {
@@ -892,7 +912,7 @@ export default function Launcher({
           !confirming && (
             <>
               <span className="hint">
-                {describe(current).action} <kbd>Enter</kbd>
+                {pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
               </span>
               {moreActions(current).length > 0 && (
                 <button className="hint" onClick={openActions} type="button">

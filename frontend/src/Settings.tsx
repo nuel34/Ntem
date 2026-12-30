@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Extensions, type Snippet } from "./api";
+import { api, canPaste, type Extensions, type Snippet } from "./api";
 import {
   AutostartSetting,
   Choice,
@@ -65,6 +65,8 @@ function GeneralPage(props: SettingsProps) {
 function ClipboardPage(props: SettingsProps) {
   const history = props.settings.clipboardHistory;
   const [count, setCount] = useState(0);
+  const [pastes, setPastes] = useState(false);
+  useEffect(() => void canPaste().then(setPastes), []);
   useEffect(() => {
     api.clipboardCount().then(setCount, (reason: unknown) => props.onError(String(reason)));
   }, [history]);
@@ -72,6 +74,18 @@ function ClipboardPage(props: SettingsProps) {
   return (
     <>
       <ClipboardSwitch {...props} />
+      {pastes && (
+        <Row
+          detail="Enter puts a copied item, emoji or snippet where you were typing. When off, it only copies it."
+          title="Paste right away"
+        >
+          <Switch
+            checked={props.settings.pasteDirectly}
+            label="Paste right away"
+            onChange={(pasteDirectly) => void props.onChange({ pasteDirectly })}
+          />
+        </Row>
+      )}
       <Row title="Delete after">
         <Choice<ClipboardRetentionDays>
           label="Delete after"

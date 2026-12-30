@@ -25,6 +25,9 @@ pub struct AppSettings {
     pub clipboard_history: ClipboardHistorySettings,
     #[serde(default = "default_search_files")]
     pub search_files: bool,
+    /// Paste copied items, emoji and snippets at once, not only copy them.
+    #[serde(default = "default_paste_directly")]
+    pub paste_directly: bool,
     #[serde(default)]
     pub layout: Layout,
     #[serde(default = "web_search::default_shortcuts")]
@@ -44,6 +47,10 @@ pub enum Layout {
     Normal,
 }
 
+fn default_paste_directly() -> bool {
+    true
+}
+
 fn default_search_files() -> bool {
     true
 }
@@ -57,6 +64,7 @@ impl Default for AppSettings {
             theme: ThemePreference::default(),
             clipboard_history: ClipboardHistorySettings::default(),
             search_files: default_search_files(),
+            paste_directly: default_paste_directly(),
             layout: Layout::default(),
             web_shortcuts: web_search::default_shortcuts(),
             pinned_apps: Vec::new(),
