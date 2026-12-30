@@ -8,6 +8,7 @@ export type ResultKind =
         icon: string | null;
         terminal: boolean;
         keywords: string[];
+        actions: Array<{ name: string; exec: string }>;
       };
     }
   | { File: { path: string; folder: boolean } }
@@ -110,7 +111,9 @@ export const api = {
   searchFiles: (query: string) => invoke<ResultItem[]>("search_files", { query }),
   searchContents: (query: string) =>
     invoke<{ items: ResultItem[]; complete: boolean }>("search_file_contents", { query }),
-  launch: (item: ResultItem) => invoke("launch_result", { item }),
+  /** `action` is the place of one of an app's `actions`. */
+  launch: (item: ResultItem, action?: number) => invoke("launch_result", { item, action }),
+  quit: () => invoke("quit"),
 };
 
 const icons = new Map<string, Promise<string | null>>();

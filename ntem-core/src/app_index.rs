@@ -1,6 +1,6 @@
 //! Indexes installed desktop applications from XDG data directories.
 
-use crate::{ResultItem, ResultKind};
+use crate::{AppAction, ResultItem, ResultKind};
 use freedesktop_entry_parser::parse_entry;
 use std::{
     collections::HashSet,
@@ -35,8 +35,10 @@ fn index_data_dirs(data_dirs: &[PathBuf]) -> Vec<ResultItem> {
             .filter_map(|e| e.ok())
             .filter(|e| e.path().extension().is_some_and(|x| x == "desktop"))
         {
-            if seen_ids.insert(desktop_file_id(&app_dir, entry.path())) {
-                apps.extend(read_application(entry.path()));
+            let id = desktop_file_id(&app_dir, entry.path());
+            if !seen_ids.contains(&id) {
+                apps.extend(read_application(entry.path(), id.trim_end_matches(".desktop")));
+                seen_ids.insert(id);
             }
         }
     }
@@ -53,7 +55,7 @@ fn desktop_file_id(app_dir: &Path, path: &Path) -> String {
         .replace('/', "-")
 }
 
-fn read_application(path: &Path) -> Option<ResultItem> {
+fn read_application(path: &Path, id: &str) -> Option<ResultItem> {
     let parsed = parse_entry(path).ok()?;
     let section = parsed.section("Desktop Entry")?;
     let text = |key: &str| {
@@ -64,6 +66,16 @@ fn read_application(path: &Path) -> Option<ResultItem> {
             .filter(|value| !value.is_empty())
     };
     let flag = |key: &str| text(key).is_some_and(|value| value == "true");
+
+    let actions = text("Actions").unwrap_or_default();
+    let actions = actions.split(';').filter_map(|action| {
+        let section = parsed.section(format!("Desktop Action {}", action.trim()))?;
+        let text = |key: &str| section.attr(key).first().filter(|value| !value.is_empty());
+        Some(AppAction {
+            name: text("Name")?.to_string(),
+            exec: text("Exec")?.to_string(),
+        })
+    });
 
     if flag("NoDisplay") || flag("Hidden") {
         return None;
@@ -85,6 +97,8 @@ fn read_application(path: &Path) -> Option<ResultItem> {
                         .filter(|word| !word.is_empty()),
                 )
                 .collect(),
+            id: id.to_string(),
+            actions: actions.collect(),
         },
     })
 }
@@ -171,6 +185,28 @@ mod tests {
             panic!("expected an application");
         };
         assert_eq!(keywords, ["Web Browser", "www", "internet"]);
+    }
+
+    #[test]
+    fn lists_the_other_ways_to_open_an_app() {
+        let dirs = TempDirs::new("actions");
+        dirs.write(
+            "system/applications/org.web.desktop",
+            "Name=Web\nExec=web %U\nActions=private;gone;empty;\n\n\
+             [Desktop Action private]\nName=New Private Window\nExec=web --private\n\n\
+             [Desktop Action empty]\nName=Nothing",
+        );
+
+        let app = dirs.index().remove(0);
+        let ResultKind::Application { id, actions, .. } = app.kind else {
+            panic!("expected an application");
+        };
+        assert_eq!(id, "org.web");
+        let private = AppAction {
+            name: "New Private Window".to_string(),
+            exec: "web --private".to_string(),
+        };
+        assert_eq!(actions, [private]);
     }
 
     #[test]

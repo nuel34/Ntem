@@ -5,6 +5,7 @@ mod clipboard_events;
 mod clipboard_history;
 mod desktop;
 mod instance;
+mod launch;
 mod secret_clipboard;
 mod wifi;
 mod windows;
@@ -20,7 +21,7 @@ use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
     path::PathBuf,
-    process::{Child, Command as ProcessCommand, Stdio},
+    process::{Command as ProcessCommand, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, RwLock,
@@ -33,7 +34,7 @@ use ntem_core::{
     app_index::index_applications,
     calculator, command_palette,
     command_palette::builtin_commands,
-    currencies, exchange_rates,
+    currencies, desktop_exec, exchange_rates,
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
     rank::Ranker,
@@ -287,7 +288,7 @@ fn home_results(
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
     let is_own = |item: &&ResultItem| {
-        matches!(&item.kind, ResultKind::Command { id } if id.starts_with("ntem."))
+        matches!(&item.kind, ResultKind::Command { id } if id.starts_with("ntem.") && id != "ntem.quit")
     };
     // Power commands are left out, so Enter on an empty search never reaches them.
     let pin_of = |item: &ResultItem| match &item.kind {
@@ -823,80 +824,27 @@ fn preview_text(text: &str) -> String {
     }
 }
 
-fn parse_desktop_exec(exec: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut chars = exec.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if in_single {
-            if ch == '\'' {
-                in_single = false;
-            } else {
-                current.push(ch);
-            }
-        } else if in_double {
-            if ch == '"' {
-                in_double = false;
-            } else if ch == '\\' {
-                if let Some(escaped) = chars.next() {
-                    current.push(escaped);
-                }
-            } else {
-                current.push(ch);
-            }
-        } else {
-            match ch {
-                '\'' => in_single = true,
-                '"' => in_double = true,
-                '\\' => {
-                    if let Some(escaped) = chars.next() {
-                        current.push(escaped);
-                    }
-                }
-                c if c.is_whitespace() => {
-                    if !current.is_empty() {
-                        args.push(std::mem::take(&mut current));
-                    }
-                }
-                _ => current.push(ch),
-            }
-        }
-    }
-    if !current.is_empty() {
-        args.push(current);
-    }
-
-    args.into_iter()
-        .filter(|arg| {
-            !matches!(
-                arg.as_str(),
-                "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%i" | "%c" | "%k"
-            )
-        })
-        .map(|arg| arg.replace("%%", "%"))
-        .collect()
-}
-
-/// Waits for a launched program in the background. Without this, every closed
-/// app stays in the process list as a zombie until Ntem exits.
-fn reap_when_done(mut child: Child) {
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
 async fn launch_result(
     app: tauri::AppHandle,
-    item: ResultItem,
+    mut item: ResultItem,
+    // Which of an app's other ways to open it, if not the usual one.
+    action: Option<usize>,
     history: State<'_, ClipboardHistoryStore>,
     usage: State<'_, UsageStore>,
     index: State<'_, LauncherIndex>,
 ) -> Result<(), String> {
     let kind = item.kind.clone();
+    if let (Some(action), ResultKind::Application { exec, actions, .. }) = (action, &mut item.kind)
+    {
+        let chosen = actions.get(action).ok_or("That is no longer there")?;
+        *exec = chosen.exec.clone();
+    }
     open_result(&app, item, history, index).await?;
     if let Err(error) = usage.record(&kind) {
         tracing::warn!(%error, "This item will not count as recently used");
@@ -905,14 +853,7 @@ async fn launch_result(
 }
 
 fn open_with_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
-    ProcessCommand::new("xdg-open")
-        .arg(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(reap_when_done)
-        .map_err(|error| format!("Could not open it: {error}"))
+    launch::start("xdg-open", ProcessCommand::new("xdg-open").arg(target))
 }
 
 /// Opens a web address or a full path, and nothing else.
@@ -946,8 +887,8 @@ async fn open_result(
     index: State<'_, LauncherIndex>,
 ) -> Result<(), String> {
     match item.kind {
-        ResultKind::Application { exec, terminal, .. } => {
-            let mut args = parse_desktop_exec(&exec);
+        ResultKind::Application { exec, terminal, icon, id, .. } => {
+            let mut args = desktop_exec::parse(&exec, &item.title, icon.as_deref());
             if terminal && !args.is_empty() {
                 args = terminal::wrap_in_terminal(args).ok_or_else(|| {
                     "Could not launch application: no terminal emulator found".to_string()
@@ -956,14 +897,7 @@ async fn open_result(
             let Some((program, rest)) = args.split_first() else {
                 return Err("Could not launch application: empty Exec command".to_string());
             };
-            ProcessCommand::new(program)
-                .args(rest)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map(reap_when_done)
-                .map_err(|error| format!("Could not launch application: {error}"))
+            launch::start(&id, ProcessCommand::new(program).args(rest))
         }
         ResultKind::File { path, .. } => open_with_desktop(path),
         ResultKind::Wifi { .. } | ResultKind::Bluetooth { .. } | ResultKind::Switch { .. } => {
@@ -982,18 +916,20 @@ async fn open_result(
         ResultKind::Extension { id, action } => match action {
             ExtensionAction::Copy(text) => copy_text(text).await,
             ExtensionAction::Open(target) => open_address(&target),
-            ExtensionAction::Run(arguments) => index
-                .extensions
-                .read()
-                .map_err(|_| "Extension lock was poisoned".to_string())?
-                .extensions
-                .iter()
-                .find(|extension| extension.id == id)
-                .ok_or_else(|| "That extension is no longer there".to_string())?
-                .run(&arguments)
-                .map(reap_when_done),
+            ExtensionAction::Run(arguments) => {
+                let command = index
+                    .extensions
+                    .read()
+                    .map_err(|_| "Extension lock was poisoned".to_string())?
+                    .extensions
+                    .iter()
+                    .find(|extension| extension.id == id)
+                    .ok_or_else(|| "That extension is no longer there".to_string())?
+                    .run(&arguments);
+                launch::start(&id, &command)
+            }
         },
-        ResultKind::Command { id } => command_palette::run_command(&id).map(reap_when_done),
+        ResultKind::Command { id } => command_palette::run_command(&id).map(launch::reap_when_done),
         ResultKind::Calculation { value, .. } => {
             copy_text(calculator::format_result(value)).await
         }
@@ -1199,9 +1135,9 @@ fn main() {
     desktop::move_from_old_name();
     let applications = index_applications();
     let commands = builtin_commands();
-    let tray_available = Arc::new(AtomicBool::new(false));
-    let setup_tray_available = Arc::clone(&tray_available);
-    let close_tray_available = Arc::clone(&tray_available);
+    // Whether the tray or a second `ntem` can show the window again.
+    let can_come_back = Arc::new(AtomicBool::new(false));
+    let found_way_back = Arc::clone(&can_come_back);
     tracing::info!(count = applications.len(), "Indexed applications");
 
     tauri::Builder::default()
@@ -1245,11 +1181,11 @@ fn main() {
             refresh_index(app.handle());
 
             match system_tray::setup(app) {
-                Ok(()) => setup_tray_available.store(true, Ordering::Relaxed),
+                Ok(()) => found_way_back.store(true, Ordering::Relaxed),
                 Err(error) => {
                     tracing::warn!(
                         %error,
-                        "System tray unavailable; closing the launcher will exit Ntem"
+                        "System tray unavailable; use “Quit Ntem” in the launcher to end it"
                     );
                 }
             }
@@ -1276,8 +1212,11 @@ fn main() {
                         instance::Request::Toggle => system_tray::toggle_window(&app),
                     });
                 });
-                if let Err(error) = result {
-                    tracing::warn!(%error, "`ntem --toggle` will not reach this copy of Ntem");
+                match result {
+                    Ok(()) => found_way_back.store(true, Ordering::Relaxed),
+                    Err(error) => {
+                        tracing::warn!(%error, "`ntem --toggle` will not reach this copy of Ntem");
+                    }
                 }
             }
 
@@ -1293,9 +1232,9 @@ fn main() {
                 refresh_index(window.app_handle());
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if std::env::var_os("WAYLAND_DISPLAY").is_none()
-                    && close_tray_available.load(Ordering::Relaxed)
-                {
+                // Clipboard history and the shortcut go on. If nothing could
+                // bring the window back, closing ends Ntem instead.
+                if can_come_back.load(Ordering::Relaxed) {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -1333,7 +1272,8 @@ fn main() {
             connect_bluetooth,
             turn_radio,
             search_file_contents,
-            launch_result
+            launch_result,
+            quit
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Ntem");

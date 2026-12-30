@@ -11,7 +11,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::mpsc,
     time::Duration,
 };
@@ -109,7 +109,7 @@ fn read_extension(id: &str, dir: PathBuf) -> Result<Extension, String> {
 }
 
 impl Extension {
-    fn start(&self, arguments: &[&str], output: Stdio) -> Result<Child, String> {
+    fn command(&self, arguments: &[&str]) -> Command {
         // A program inside the folder comes before one of the same name on PATH.
         let own = self.dir.join(&self.command[0]);
         let program = if own.is_file() {
@@ -117,20 +117,23 @@ impl Extension {
         } else {
             PathBuf::from(&self.command[0])
         };
-        Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(&self.command[1..])
             .args(arguments)
-            .current_dir(&self.dir)
-            .stdin(Stdio::null())
-            .stdout(output)
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| format!("Could not start {}: {error}", self.name))
+            .current_dir(&self.dir);
+        command
     }
 
     /// Asks the extension for results and stops it if it takes too long.
     pub fn search(&self, query: &str, timeout: Duration) -> Result<Vec<ResultItem>, String> {
-        let mut child = self.start(&["search", query], Stdio::piped())?;
+        let mut child = self
+            .command(&["search", query])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("Could not start {}: {error}", self.name))?;
         let output = child.stdout.take().expect("stdout is piped");
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
@@ -165,12 +168,12 @@ impl Extension {
             .collect())
     }
 
-    /// Carries out a result's `run` action.
-    pub fn run(&self, arguments: &[String]) -> Result<Child, String> {
+    /// What carries out a result's `run` action.
+    pub fn run(&self, arguments: &[String]) -> Command {
         let arguments: Vec<_> = std::iter::once("run")
             .chain(arguments.iter().map(String::as_str))
             .collect();
-        self.start(&arguments, Stdio::null())
+        self.command(&arguments)
     }
 }
 
@@ -245,7 +248,7 @@ mod tests {
         let folder = Folder::new("run");
         folder.add("write", "w", r#"echo "$@" > done"#);
         let extension = load(&folder.0).extensions.remove(0);
-        extension.run(&["a b".into(), "c".into()]).unwrap().wait().unwrap();
+        extension.run(&["a b".into(), "c".into()]).status().unwrap();
         let written = fs::read_to_string(folder.0.join("write/done")).unwrap();
         assert_eq!(written, "run a b c\n");
     }
