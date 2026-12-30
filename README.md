@@ -30,7 +30,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - ⏻ Shutdown
   - 🔒 Lock Screen
 - **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
-- **System Tray** — access Ntem from a desktop StatusNotifier/AppIndicator tray menu; closing the window only hides it, so clipboard history and the shortcut go on. To end Ntem, choose Quit in the tray menu or type `quit ntem`.
+- **System Tray** — show Ntem, open its settings or quit from a desktop StatusNotifier/AppIndicator tray menu; closing the window only hides it, so clipboard history and the shortcut go on. To end Ntem, choose Quit in the tray menu or type `quit ntem`.
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
 - **Extensions** — add results from your own programs, in any language. See [Writing a Ntem extension](docs/extensions.md).
@@ -190,7 +190,7 @@ Ntem/
 - [x] **Calculator** — inline arithmetic evaluation in the search results
 - [x] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [x] **Frecency ranking** — weight results by frequency + recency of launches
-- [x] **System tray integration** — tray menu to show Ntem or quit; closing the window only hides it
+- [x] **System tray integration** — tray menu to show Ntem, open its settings or quit; closing the window only hides it
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
 - [x] **XDG portal global shortcuts** — integrate with desktop shortcut portals where supported, reducing direct `/dev/input` access requirements
 

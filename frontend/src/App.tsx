@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Palette } from "./api";
 import {
@@ -75,6 +76,11 @@ export default function App() {
     setError("");
     setInSettings(true);
   }, []);
+  // The tray menu has an entry for them.
+  useEffect(() => {
+    const stop = listen("ntem://settings", openSettings);
+    return () => void stop.then((unlisten) => unlisten());
+  }, [openSettings]);
   const closeSettings = useCallback(() => setInSettings(false), []);
 
   async function change(changes: Partial<AppSettings>) {

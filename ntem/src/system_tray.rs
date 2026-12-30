@@ -6,8 +6,9 @@ use tauri::{
 
 pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show Ntem", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
     TrayIconBuilder::new()
         .icon(tauri::include_image!("icons/icon.png"))
         .tooltip("Ntem")
@@ -15,6 +16,10 @@ pub fn setup<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_window(app),
+            "settings" => {
+                show_window(app);
+                let _ = app.emit("ntem://settings", ());
+            }
             "quit" => app.exit(0),
             _ => {}
         })
