@@ -8,11 +8,11 @@ test=$1
 . /etc/os-release
 echo "Checking $PRETTY_NAME"
 case " $ID ${ID_LIKE:-} " in
-*" debian "*) apt-get update -q; apt-get install -qy sudo dpkg-dev ;;
+*" debian "*) apt-get update -q; apt-get install -qy sudo build-essential ;;
 *" fedora "*) dnf -qy install sudo ;;
 *" arch "*) pacman -Sy --noconfirm --needed sudo pacman-contrib fakeroot ;;
 *suse*) zypper -n refresh; zypper -n install sudo ;;
-*" alpine "*) apk add -U sudo bash ;;
+*" alpine "*) apk add -U sudo bash coreutils ;;
 *" void "*) xbps-install -Suy xbps; xbps-install -Sy sudo bash ;;
 *) echo "Unknown system" >&2; exit 1 ;;
 esac > /dev/null

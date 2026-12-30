@@ -746,7 +746,20 @@ fn shell_line(
 pub fn command_line(task: PackageTask, name: &str) -> Result<String, String> {
     let manager = Manager::here().ok_or(UNKNOWN)?;
     let omarchy = terminal::is_installed("omarchy-update");
-    shell_line(manager, task, name, aur_helper(), omarchy)
+    let line = shell_line(manager, task, name, aur_helper(), omarchy)?;
+    if task == PackageTask::Remove && matches!(manager, Manager::Zypper { .. }) {
+        return remove_with_rpm(&removed_with(manager, name)?);
+    }
+    Ok(line)
+}
+
+/// zypper may remove more than it was asked to, and only tells root. This takes
+/// away exactly what was announced, or nothing if something else needs it.
+fn remove_with_rpm(names: &[String]) -> Result<String, String> {
+    if names.is_empty() || !names.iter().all(|name| is_safe(name)) {
+        return Err("That is not a package name".to_string());
+    }
+    Ok(format!("sudo rpm -e --allmatches -- {}", names.join(" ")))
 }
 
 /// What there is to know before saying yes.
@@ -1139,6 +1152,10 @@ local/firefox 160.0-1
         assert!(plain(rolling, UpdateSome, "@@system").unwrap().contains(" dist-upgrade;"));
         assert!(plain(rolling, UpdateSome, "@a @b").unwrap().contains(" update -- a b;"));
         assert!(plain(rolling, UpdateSome, "@-a").is_err());
+        let names = ["a".to_string(), "b".to_string()];
+        assert_eq!(remove_with_rpm(&names).unwrap(), "sudo rpm -e --allmatches -- a b");
+        assert!(remove_with_rpm(&["a; b".to_string()]).is_err());
+        assert!(remove_with_rpm(&[]).is_err());
         assert_eq!(plain(Manager::Apk, Remove, "foot").unwrap(), "sudo apk del -- foot");
         assert_eq!(plain(Manager::Xbps, Install, "foot").unwrap(), "sudo xbps-install -Sy -- foot");
         assert!(plain(Manager::Apt, UpdateSome, "a -b").is_err());
@@ -1282,7 +1299,9 @@ local/firefox 160.0-1
         assert!(!figlet.exists());
         run(PackageTask::Install, "figlet");
         assert!(figlet.exists());
-        assert_eq!(owner_of(figlet).as_deref(), Some("figlet"));
+        // Debian has a link there, which belongs to no package.
+        let program = figlet.canonicalize().unwrap();
+        assert_eq!(owner_of(&program).as_deref(), Some("figlet"));
         plan(PackageTask::Remove, "figlet", None).unwrap();
         run(PackageTask::Remove, "figlet");
         assert!(!figlet.exists());
@@ -1304,5 +1323,26 @@ local/firefox 160.0-1
             assert!(!after.contains(name), "{name} is still waiting");
             println!("updated {name}: {} waited, now {}", before.len(), after.len());
         }
+
+        // What disappears has to be what was announced. This comes last, as
+        // some systems can't install anything after it.
+        let (name, program, list): (_, _, &[&str]) = match Manager::here().unwrap() {
+            Manager::Apt => ("dpkg-dev", "dpkg-query", &["-W", "-f", "${Package}\n"]),
+            Manager::Zypper { .. } => ("libzypp", "rpm", &["-qa", "--qf", "%{NAME}\n"]),
+            // pacman, apk and xbps refuse this, and dnf also cleans up.
+            _ => return,
+        };
+        let installed = || -> HashSet<String> {
+            output(program, list).unwrap().lines().map(String::from).collect()
+        };
+        let mut announced = plan(PackageTask::Remove, name, None).unwrap().also_removed;
+        announced.push(name.to_string());
+        announced.sort();
+        let before = installed();
+        run(PackageTask::Remove, name);
+        let mut gone: Vec<_> = before.difference(&installed()).cloned().collect();
+        gone.sort();
+        println!("announced {announced:?}, gone {gone:?}");
+        assert_eq!(gone, announced);
     }
 }
