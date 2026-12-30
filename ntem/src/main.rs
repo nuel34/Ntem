@@ -1300,7 +1300,7 @@ fn main() {
     let mut commands = builtin_commands();
     if !packages::supported() {
         commands.retain(|item| {
-            !matches!(&item.kind, ResultKind::Command { id } if id == "ntem.packages" || id == "ntem.updates")
+            !matches!(&item.kind, ResultKind::Command { id } if ["ntem.packages", "ntem.uninstall", "ntem.updates"].contains(&id.as_str()))
         });
     }
     // Whether the tray or a second `ntem` can show the window again.
