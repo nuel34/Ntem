@@ -750,7 +750,33 @@ pub fn command_line(task: PackageTask, name: &str) -> Result<String, String> {
     if task == PackageTask::Remove && matches!(manager, Manager::Zypper { .. }) {
         return remove_with_rpm(&removed_with(manager, name)?);
     }
+    if task == PackageTask::UpdateSome && manager == Manager::Apk {
+        let names = with_siblings(&output("apk", &["list", "-I"])?, name);
+        return shell_line(manager, task, &names, None, omarchy);
+    }
     Ok(line)
+}
+
+/// Adds the packages made from the same source. Those often need the very same
+/// version, and apk does nothing, without a word, when one of them is missing.
+/// Reads "name-1.0-r0 x86_64 {source} (license) [installed]".
+fn with_siblings(installed: &str, names: &str) -> String {
+    let installed: Vec<_> = installed
+        .lines()
+        .filter_map(|line| {
+            let source = line.split_once('{')?.1.split_once('}')?.0;
+            Some((name_in_apk(line.split(' ').next()?)?, source))
+        })
+        .collect();
+    let mut all: Vec<_> = names.split(' ').collect();
+    let sources: HashSet<_> =
+        installed.iter().filter(|(name, _)| all.contains(name)).map(|(_, source)| *source).collect();
+    for (name, source) in installed {
+        if sources.contains(source) && !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    all.join(" ")
 }
 
 /// zypper may remove more than it was asked to, and only tells root. This takes
@@ -1209,6 +1235,9 @@ local/firefox 160.0-1
     #[test]
     fn sees_what_apk_and_xbps_would_remove() {
         let kept = "World updated, but the following packages are not removed due to:\n  musl: build-base apk-tools\n        busybox\n\nOK: 279 MiB in 48 packages\n";
+        let installed = "busybox-1.38.0-r9 x86_64 {busybox} (GPL-2.0-only) [installed]\nmusl-1.2.6-r7 x86_64 {musl} (MIT) [installed]\nssl_client-1.38.0-r9 x86_64 {busybox} (GPL-2.0-only) [installed]\n";
+        assert_eq!(with_siblings(installed, "ssl_client"), "ssl_client busybox");
+        assert_eq!(with_siblings(installed, "musl other"), "musl other");
         assert!(purged_by_apk(kept).is_empty());
         assert_eq!(needing_in_apk(kept, "musl"), ["build-base", "apk-tools", "busybox"]);
         assert_eq!(purged_by_apk("(1/2) Purging a (1-r0)\n(2/2) Purging b (2-r0)\n"), ["a", "b"]);
@@ -1327,13 +1356,16 @@ local/firefox 160.0-1
         // What disappears has to be what was announced. This comes last, as
         // some systems can't install anything after it.
         let (name, program, list): (_, _, &[&str]) = match Manager::here().unwrap() {
-            Manager::Apt => ("dpkg-dev", "dpkg-query", &["-W", "-f", "${Package}\n"]),
+            Manager::Apt => ("dpkg-dev", "dpkg-query", &["-W", "-f", "${db:Status-Status} ${Package}\n"]),
             Manager::Zypper { .. } => ("libzypp", "rpm", &["-qa", "--qf", "%{NAME}\n"]),
             // pacman, apk and xbps refuse this, and dnf also cleans up.
             _ => return,
         };
         let installed = || -> HashSet<String> {
-            output(program, list).unwrap().lines().map(String::from).collect()
+            let list = output(program, list).unwrap();
+            // dpkg goes on listing what left its settings behind.
+            let kept = list.lines().filter(|line| !line.starts_with("config-files "));
+            kept.map(|line| line.trim_start_matches("installed ").to_string()).collect()
         };
         let mut announced = plan(PackageTask::Remove, name, None).unwrap().also_removed;
         announced.push(name.to_string());
