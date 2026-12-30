@@ -1,0 +1,1013 @@
+//! Finds, installs and removes software with the system's own package manager:
+//! pacman, apt or dnf. On Arch it also knows the AUR, and on Omarchy its
+//! installers. Searching uses the lists already on the computer.
+//!
+//! This works out what to run. As nobody is there to answer questions, it also
+//! tells beforehand what else would change.
+
+use crate::{terminal, updates, web_search, PackageTask, ResultItem, ResultKind};
+use serde::Deserialize;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::OnceLock,
+    time::SystemTime,
+};
+
+/// Programs that install from the AUR, which pacman itself does not.
+const AUR_HELPERS: [&str; 2] = ["yay", "paru"];
+pub(crate) const UNKNOWN: &str = "Ntem does not know this system's package manager";
+const AUR_SEARCH: &str = "https://aur.archlinux.org/rpc/v5/search/";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Manager {
+    Pacman,
+    Apt,
+    Dnf,
+}
+
+impl Manager {
+    pub(crate) fn here() -> Option<Self> {
+        static HERE: OnceLock<Option<Manager>> = OnceLock::new();
+        *HERE.get_or_init(|| {
+            // There, dnf cannot change the running system.
+            if Path::new("/run/ostree-booted").exists() {
+                return None;
+            }
+            let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+            Self::of_system(&release).filter(|manager| {
+                manager.programs().iter().all(|program| terminal::is_installed(program))
+            })
+        })
+    }
+
+    /// Goes by the system's name, as a program called "pacman" can be a game.
+    fn of_system(release: &str) -> Option<Self> {
+        let names = [field(release, "ID"), field(release, "ID_LIKE")].join(" ");
+        names.split_whitespace().find_map(|name| match name {
+            "arch" => Some(Self::Pacman),
+            "debian" | "ubuntu" => Some(Self::Apt),
+            "fedora" | "rhel" | "centos" => Some(Self::Dnf),
+            _ => None,
+        })
+    }
+
+    fn programs(self) -> &'static [&'static str] {
+        match self {
+            Self::Pacman => &["pacman"],
+            Self::Apt => &["apt", "apt-cache", "apt-mark", "dpkg-query"],
+            Self::Dnf => &["dnf", "rpm"],
+        }
+    }
+
+    /// Files that change when packages or the lists of them do.
+    fn traces(self) -> Vec<PathBuf> {
+        let folders: &[&str] = match self {
+            Self::Pacman => &["/var/lib/pacman/local", "/var/lib/pacman/sync"],
+            Self::Apt => &["/var/lib/dpkg/status", "/var/lib/apt/lists"],
+            Self::Dnf => &["/usr/lib/sysimage/rpm", "/var/lib/rpm", DNF_CACHE],
+        };
+        let mut traces: Vec<_> = folders.iter().map(PathBuf::from).collect();
+        // The first of these holds a folder for every package.
+        for folder in folders.iter().filter(|folder| **folder != "/var/lib/pacman/local") {
+            let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            traces.extend(inside.map(|entry| entry.path()));
+        }
+        // Reading the list of rpm changes this one.
+        traces.retain(|path| !path.to_string_lossy().ends_with("-shm"));
+        traces.sort();
+        traces
+    }
+
+    fn packages(self) -> Result<Vec<Package>, String> {
+        let system = &*system_name();
+        Ok(match self {
+            Self::Pacman => merge(
+                read_pacman(&output("pacman", &["--color", "never", "-Ss"])?),
+                read_pacman(&output("pacman", &["--color", "never", "-Qs"])?),
+                &output("pacman", &["-Qqe"])?,
+            ),
+            Self::Apt => merge(
+                read_apt(&output("apt-cache", &["search", "."])?, system),
+                read_dpkg(&output("dpkg-query", &["-W", "-f", DPKG_FORMAT])?),
+                &output("apt-mark", &["showmanual"])?,
+            ),
+            Self::Dnf => {
+                // Else dnf 5 first copies this whole folder for each user.
+                let shared = Path::new(DNF_CACHE).is_dir();
+                let cache = if shared { DNF_CACHE_OPTION } else { "-q" };
+                let query = ["-q", "-C", cache, "repoquery", "--qf"];
+                let offered = [&query[..], &[DNF_FORMAT, "--latest-limit=1"]].concat();
+                let chosen = [&query[..], &["%{name}\n", "--userinstalled"]].concat();
+                merge(
+                    read_tabs(&output("dnf", &offered)?, system),
+                    read_tabs(&output("rpm", &["-qa", "--qf", RPM_FORMAT])?, ""),
+                    &output("dnf", &chosen)?,
+                )
+            }
+        })
+    }
+}
+
+const DPKG_FORMAT: &str = "${db:Status-Abbrev}\t${Package}\t${binary:Summary}\n";
+const RPM_FORMAT: &str = "%{NAME}\t%{SUMMARY}\n";
+const DNF_FORMAT: &str = "%{name}\t%{summary}\n";
+
+pub(crate) const DNF_CACHE: &str = "/var/cache/libdnf5";
+pub(crate) const DNF_CACHE_OPTION: &str = "--setopt=cachedir=/var/cache/libdnf5";
+
+/// "Debian GNU/Linux" and "Fedora Linux" are shown by their first word.
+pub(crate) fn system_name() -> String {
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let name = field(&release, "NAME");
+    name.split_whitespace().next().unwrap_or_default().to_string()
+}
+
+pub(crate) fn user_id() -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    Path::new("/proc/self").metadata().map_or(0, |data| data.uid())
+}
+
+/// A value from `/etc/os-release`.
+fn field(release: &str, name: &str) -> String {
+    let value = release.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
+    value.unwrap_or_default().trim_matches(['"', '\'']).to_string()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Package {
+    name: String,
+    about: String,
+    /// Where it comes from, as shown.
+    source: String,
+    installed: bool,
+    /// Installed because someone asked for it, not because another needs it.
+    chosen: bool,
+}
+
+/// One of Omarchy's installers, which also set the app up.
+#[derive(Debug, Clone, PartialEq)]
+struct Installer {
+    title: String,
+    about: String,
+    /// What follows `omarchy install`.
+    arguments: String,
+}
+
+#[derive(Default)]
+pub struct Catalogue {
+    packages: Vec<Package>,
+    installers: Vec<Installer>,
+    changed: Vec<Option<SystemTime>>,
+}
+
+pub fn supported() -> bool {
+    Manager::here().is_some()
+}
+
+pub fn aur_helper() -> Option<&'static str> {
+    if Manager::here() != Some(Manager::Pacman) {
+        return None;
+    }
+    AUR_HELPERS.into_iter().find(|helper| terminal::is_installed(helper))
+}
+
+/// When packages were last installed or removed, and the lists last fetched.
+pub(crate) fn last_changes(manager: Manager) -> Vec<Option<SystemTime>> {
+    let changed = |path: PathBuf| path.metadata().and_then(|data| data.modified()).ok();
+    manager.traces().into_iter().map(changed).collect()
+}
+
+fn output(program: &str, arguments: &[&str]) -> Result<String, String> {
+    let output = Command::new(program)
+        .args(arguments)
+        .env("LC_ALL", "C.UTF-8")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not run {program}: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("{program} could not answer"));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+impl Catalogue {
+    pub fn read() -> Result<Self, String> {
+        let manager = Manager::here().ok_or(UNKNOWN)?;
+        let changed = last_changes(manager);
+        let packages = manager.packages()?;
+        if packages.is_empty() {
+            return Err("The list of packages could not be read".to_string());
+        }
+        let installers = if terminal::is_installed("omarchy") {
+            output("omarchy", &["commands", "--json"]).map_or(Vec::new(), |json| installers(&json))
+        } else {
+            Vec::new()
+        };
+        Ok(Self { packages, installers, changed })
+    }
+
+    pub fn is_current(&self) -> bool {
+        Manager::here().is_some_and(|manager| self.changed == last_changes(manager))
+    }
+
+    /// What matches `query`, or everything that was installed by choice.
+    /// `installed` leaves out what there is to install.
+    pub fn search(&self, query: &str, installed: bool, limit: usize) -> Vec<ResultItem> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            let mut chosen: Vec<_> = self.packages.iter().filter(|p| p.chosen).collect();
+            chosen.sort_by_key(|package| package.name.as_str());
+            return (!installed)
+                .then(update_item)
+                .into_iter()
+                .chain(chosen.into_iter().map(Package::item))
+                .collect();
+        }
+        let installers = self.installers.iter().filter(|_| !installed).filter_map(|installer| {
+            let rank = rank(&installer.title.to_lowercase(), &installer.about, &query)?;
+            // The description of an installer names much that it is not for.
+            (rank.0 < 4).then(|| ((rank, 1), installer.item()))
+        });
+        let packages = self.packages.iter().filter(|package| package.installed || !installed);
+        let packages = packages.filter_map(|package| {
+            let rank = rank(&package.name, &package.about, &query)?;
+            // An installer also sets the app up, so it comes before the bare package.
+            Some(((rank, if package.installed { 0 } else { 2 }), package.item()))
+        });
+        let mut found: Vec<_> = installers.chain(packages).collect();
+        found.sort_by(|(left, _), (right, _)| left.cmp(right));
+        found.truncate(limit);
+        found.into_iter().map(|(_, item)| item).collect()
+    }
+
+    /// Asks the AUR, where anyone can add packages. This sends `query` there.
+    pub fn search_aur(&self, query: &str, limit: usize) -> Result<Vec<ResultItem>, String> {
+        let words = query.trim().to_lowercase();
+        let encoded = web_search::encode(&words);
+        let address = format!("{AUR_SEARCH}{encoded}?by=name-desc");
+        let answer = Command::new("curl")
+            .args(["-fsS", "--compressed", "--proto", "=https", "--max-time", "10"])
+            .args(["--max-filesize", "5000000", "-A", "ntem", &address])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not run curl: {error}"))?;
+        if !answer.status.success() {
+            return Err("Could not reach the AUR. Check the internet connection.".to_string());
+        }
+        let installed: HashSet<_> = self
+            .packages
+            .iter()
+            .filter(|package| package.installed)
+            .map(|package| package.name.as_str())
+            .collect();
+        read_aur(&answer.stdout, &words, &installed, limit)
+    }
+}
+
+fn update_item() -> ResultItem {
+    ResultItem {
+        title: "Updates".to_string(),
+        subtitle: Some("See which software has a newer version".to_string()),
+        kind: ResultKind::Command { id: "ntem.updates".to_string() },
+    }
+}
+
+impl Package {
+    fn item(&self) -> ResultItem {
+        ResultItem {
+            title: self.name.clone(),
+            subtitle: Some(self.about.clone()).filter(|about| !about.is_empty()),
+            kind: ResultKind::Package {
+                name: self.name.clone(),
+                task: if self.installed { PackageTask::Remove } else { PackageTask::Install },
+                source: self.source.clone(),
+            },
+        }
+    }
+}
+
+impl Installer {
+    fn item(&self) -> ResultItem {
+        ResultItem {
+            title: self.title.clone(),
+            subtitle: Some(self.about.clone()),
+            kind: ResultKind::Package {
+                name: self.arguments.clone(),
+                task: PackageTask::InstallOmarchy,
+                source: "Omarchy".to_string(),
+            },
+        }
+    }
+}
+
+/// Lower comes first: the exact name, how it starts, a word in it, any part of
+/// it, then the description. Short names win from long ones.
+fn rank(name: &str, about: &str, query: &str) -> Option<(u8, usize)> {
+    let words: Vec<_> = query.split_whitespace().collect();
+    // "visual studio" also stands for "visual-studio".
+    let joined = words.join("-");
+    let starts_in = |text: &str, word: &str| {
+        text.match_indices(word)
+            .any(|(at, _)| !text[..at].ends_with(|letter: char| letter.is_alphanumeric()))
+    };
+    let kind = if name == query || name == joined {
+        0
+    } else if name.starts_with(query) || name.starts_with(&joined) {
+        1
+    } else if words.iter().all(|word| starts_in(name, word)) {
+        2
+    } else if words.iter().all(|word| name.contains(word)) {
+        3
+    } else {
+        // Whole words, or "foot" would find everything with a small footprint.
+        let about = about.to_lowercase();
+        let about: Vec<_> = about.split(|letter: char| !letter.is_alphanumeric()).collect();
+        if !words.iter().all(|word| name.contains(word) || about.contains(word)) {
+            return None;
+        }
+        4
+    };
+    Some((kind, name.len()))
+}
+
+/// A package in a list: its name, description, and where it comes from.
+struct Listed<'a> {
+    name: &'a str,
+    about: &'a str,
+    source: &'a str,
+}
+
+/// Reads `pacman -Ss` or `-Qs`: "repository/name version [notes]", and the
+/// description on the next line.
+fn read_pacman(list: &str) -> Vec<Listed<'_>> {
+    let mut found = Vec::new();
+    let mut lines = list.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((repository, rest)) = line.split_once('/') else { continue };
+        if line.starts_with(' ') {
+            continue;
+        }
+        found.push(Listed {
+            name: rest.split(' ').next().unwrap_or_default(),
+            about: lines.next_if(|line| line.starts_with(' ')).unwrap_or_default().trim(),
+            source: match repository {
+                "core" | "extra" | "multilib" => "Arch",
+                "omarchy" => "Omarchy",
+                other => other,
+            },
+        });
+    }
+    found
+}
+
+/// Reads `apt-cache search`: "name - description".
+fn read_apt<'a>(list: &'a str, source: &'a str) -> Vec<Listed<'a>> {
+    list.lines()
+        .filter_map(|line| line.split_once(" - "))
+        .map(|(name, about)| Listed { name, about, source })
+        .collect()
+}
+
+/// Leaves out packages of which only the settings remain.
+fn read_dpkg(list: &str) -> Vec<Listed<'_>> {
+    list.lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(state, _)| state.chars().nth(1) == Some('i'))
+        .filter_map(|(_, rest)| rest.split_once('\t'))
+        .map(|(name, about)| Listed { name, about, source: "" })
+        .collect()
+}
+
+fn read_tabs<'a>(list: &'a str, source: &'a str) -> Vec<Listed<'a>> {
+    list.lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(name, about)| Listed { name, about, source })
+        .collect()
+}
+
+fn merge(offered: Vec<Listed>, installed: Vec<Listed>, chosen: &str) -> Vec<Package> {
+    let chosen: HashSet<_> = chosen.lines().collect();
+    let mut installed: HashMap<_, _> =
+        installed.into_iter().map(|listed| (listed.name, listed)).collect();
+    let mut seen = HashSet::new();
+    let mut packages = Vec::new();
+    let mut add = |listed: Listed, installed| {
+        packages.push(Package {
+            name: listed.name.to_string(),
+            about: listed.about.to_string(),
+            source: listed.source.to_string(),
+            installed,
+            chosen: installed && chosen.contains(listed.name),
+        });
+    };
+    for listed in offered {
+        // A package comes from the first place that has it.
+        if seen.insert(listed.name) {
+            let installed = installed.remove(listed.name).is_some();
+            add(listed, installed);
+        }
+    }
+    // The rest came from elsewhere, such as the AUR or a file.
+    for listed in installed.into_values() {
+        add(listed, true);
+    }
+    packages
+}
+
+#[derive(Deserialize)]
+struct OmarchyCommands {
+    commands: Vec<OmarchyCommand>,
+}
+
+#[derive(Deserialize)]
+struct OmarchyCommand {
+    route: String,
+    #[serde(default)]
+    args: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+}
+
+/// The installers that need nothing more, or only a choice such as `<foot|kitty>`.
+fn installers(json: &str) -> Vec<Installer> {
+    let Ok(list) = serde_json::from_str::<OmarchyCommands>(json) else {
+        return Vec::new();
+    };
+    let mut installers = Vec::new();
+    for command in list.commands {
+        let Some(route) = command.route.strip_prefix("omarchy install ") else { continue };
+        let about = command.summary.unwrap_or_default();
+        let options = command.args.unwrap_or_default();
+        let options = options.trim();
+        let mut add = |title: &str, arguments: String| {
+            if is_safe(&arguments) {
+                let mut letters = title.chars();
+                let first = letters.next().map(|letter| letter.to_uppercase().to_string());
+                installers.push(Installer {
+                    title: first.unwrap_or_default() + letters.as_str(),
+                    about: about.clone(),
+                    arguments,
+                });
+            }
+        };
+        let choice = options.strip_prefix('<').and_then(|rest| rest.strip_suffix('>'));
+        if options.is_empty() || (options.starts_with('[') && !options.contains('<')) {
+            // "service signal": the first word only says what kind it is.
+            add(route.split_once(' ').map_or(route, |(_, name)| name), route.to_string());
+        } else if let Some(choice) = choice.filter(|choice| {
+            choice.contains('|') && !choice.contains([' ', '<', '>']) && !choice.contains("--")
+        }) {
+            for name in choice.split('|') {
+                add(name, format!("{route} {name}"));
+            }
+        }
+    }
+    installers
+}
+
+#[derive(Deserialize)]
+struct AurAnswer {
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    results: Vec<AurPackage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AurPackage {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    popularity: f64,
+    /// When someone said there is a newer version.
+    #[serde(default)]
+    out_of_date: Option<u64>,
+}
+
+fn read_aur(
+    json: &[u8],
+    query: &str,
+    installed: &HashSet<&str>,
+    limit: usize,
+) -> Result<Vec<ResultItem>, String> {
+    let answer: AurAnswer = serde_json::from_slice(json)
+        .map_err(|_| "The AUR gave an answer Ntem can't read".to_string())?;
+    if let Some(error) = answer.error {
+        return Err(format!("The AUR says: {}", error.trim_end_matches('.')));
+    }
+    let mut packages = answer.results;
+    packages.retain(|package| is_safe(&package.name));
+    packages.sort_by(|left, right| right.popularity.total_cmp(&left.popularity));
+    packages.sort_by_key(|package| package.name != query);
+    packages.truncate(limit);
+    Ok(packages
+        .into_iter()
+        .map(|package| {
+            let about = package.description.unwrap_or_default();
+            let old = if package.out_of_date.is_some() { "Out of date · " } else { "" };
+            ResultItem {
+                subtitle: Some(format!("{old}{about}")).filter(|about| !about.is_empty()),
+                kind: ResultKind::Package {
+                    task: if installed.contains(package.name.as_str()) {
+                        PackageTask::Remove
+                    } else {
+                        PackageTask::InstallAur
+                    },
+                    source: "AUR".to_string(),
+                    name: package.name.clone(),
+                },
+                title: package.name,
+            }
+        })
+        .collect())
+}
+
+/// Whether `text` is one or more plain names, which a shell takes as they are
+/// and no program takes for an option.
+pub(crate) fn is_safe(text: &str) -> bool {
+    text.split(' ').all(|word| {
+        word.starts_with(|letter: char| letter.is_ascii_alphanumeric() || "@_".contains(letter))
+            && word.chars().all(|letter| letter.is_ascii_alphanumeric() || "@._+-".contains(letter))
+    })
+}
+
+/// The line that does `task` without asking anything. `helper` installs from
+/// the AUR.
+fn shell_line(
+    manager: Manager,
+    task: PackageTask,
+    name: &str,
+    helper: Option<&str>,
+    omarchy: bool,
+) -> Result<String, String> {
+    use Manager::{Apt, Dnf, Pacman};
+    use PackageTask::{Install, InstallAur, InstallOmarchy, Remove, Update, UpdateSome};
+    // Waits for other updates to finish, and keeps settings that were changed.
+    const APT: &str = "sudo env DEBIAN_FRONTEND=noninteractive apt-get -y \
+        -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold";
+    let many = matches!(task, InstallOmarchy | UpdateSome);
+    if task != Update && !is_safe(name) || !many && name.contains(' ') {
+        return Err("That is not a package name".to_string());
+    }
+    Ok(match (task, manager) {
+        (Update, _) if omarchy => "omarchy-update -y".to_string(),
+        (Update, Pacman) => match helper {
+            Some(helper) => format!("{helper} -Syu --noconfirm"),
+            None => "sudo pacman -Syu --noconfirm".to_string(),
+        },
+        (Update, Apt) => format!("sudo apt-get update && {APT} upgrade"),
+        (Update, Dnf) => "sudo dnf upgrade -y --refresh".to_string(),
+        (UpdateSome, Pacman) => {
+            let (system, aur): (Vec<_>, Vec<_>) =
+                name.split(' ').partition(|word| *word == updates::SYSTEM);
+            let system = match system.is_empty() {
+                true => None,
+                // It does the AUR as well.
+                false if omarchy => return Ok("omarchy-update -y".to_string()),
+                false => Some("sudo pacman -Syu --noconfirm".to_string()),
+            };
+            let aur = match (aur.is_empty(), helper) {
+                (true, _) => None,
+                (false, None) => return Err("Updating from the AUR needs yay or paru".to_string()),
+                (false, Some(helper)) => {
+                    Some(format!("{helper} -S --aur --noconfirm -- {}", aur.join(" ")))
+                }
+            };
+            system.into_iter().chain(aur).collect::<Vec<_>>().join(" && ")
+        }
+        (UpdateSome, Apt) => {
+            format!("sudo apt-get update && {APT} install --only-upgrade -- {name}")
+        }
+        (UpdateSome, Dnf) => format!("sudo dnf upgrade -y --refresh -- {name}"),
+        (Install, Pacman) => format!("sudo pacman -S --needed --noconfirm -- {name}"),
+        (Install, Apt) => format!("{APT} install -- {name}"),
+        (Install, Dnf) => format!("sudo dnf install -y -- {name}"),
+        (Remove, Pacman) => format!("sudo pacman -Rns --noconfirm -- {name}"),
+        (Remove, Apt) => format!("{APT} remove -- {name}"),
+        (Remove, Dnf) => format!("sudo dnf remove -y -- {name}"),
+        (InstallAur, _) => {
+            let helper = helper.ok_or("Installing from the AUR needs yay or paru")?;
+            format!("{helper} -S --needed --noconfirm -- {name}")
+        }
+        (InstallOmarchy, _) => format!("omarchy install {name}"),
+    })
+}
+
+pub fn command_line(task: PackageTask, name: &str) -> Result<String, String> {
+    let manager = Manager::here().ok_or(UNKNOWN)?;
+    let omarchy = terminal::is_installed("omarchy-update");
+    shell_line(manager, task, name, aur_helper(), omarchy)
+}
+
+/// What there is to know before saying yes.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    /// Other packages that go too.
+    pub also_removed: Vec<String>,
+    /// How many bytes come from the internet, where that can be told.
+    pub download: Option<u64>,
+    /// Omarchy's updater takes the AUR along, whether it was chosen or not.
+    pub with_aur: bool,
+}
+
+/// `known` is the size of the download, if that was worked out before.
+pub fn plan(task: PackageTask, name: &str, known: Option<u64>) -> Result<Plan, String> {
+    let manager = Manager::here().ok_or(UNKNOWN)?;
+    command_line(task, name)?;
+    let mut plan = Plan::default();
+    match (task, manager) {
+        _ if known.is_some() => plan.download = known,
+        (PackageTask::Update, _) => {
+            plan.download = Some(updates::download(manager, true, &[]));
+        }
+        (PackageTask::UpdateSome, _) => {
+            let (system, names): (Vec<_>, Vec<_>) =
+                name.split(' ').partition(|word| *word == updates::SYSTEM);
+            plan.download = Some(updates::download(manager, !system.is_empty(), &names));
+        }
+        (PackageTask::Remove, _) => {
+            plan.also_removed = removed_with(manager, name)?;
+            plan.also_removed.retain(|other| other != name);
+        }
+        (PackageTask::Install, Manager::Pacman) => {
+            let sizes = output("pacman", &["-Sp", "--print-format", "%s", "--", name]);
+            let sizes = sizes.unwrap_or_default();
+            plan.download = Some(sizes.lines().filter_map(|size| size.parse::<u64>().ok()).sum());
+        }
+        (PackageTask::Install, Manager::Apt) => {
+            let files = output("apt-get", &["install", "-qq", "--print-uris", "--", name]);
+            plan.download = Some(download_of_apt(&files.unwrap_or_default()));
+        }
+        _ => {}
+    }
+    plan.with_aur = task == PackageTask::UpdateSome
+        && name.split(' ').any(|word| word == updates::SYSTEM)
+        && terminal::is_installed("omarchy-update");
+    plan.download = plan.download.filter(|bytes| *bytes > 0);
+    Ok(plan)
+}
+
+/// Adds up lines like `'https://…' name.deb 1234 SHA256:…`.
+pub(crate) fn download_of_apt(files: &str) -> u64 {
+    files.lines().filter_map(|line| line.split(' ').nth(2)?.parse::<u64>().ok()).sum()
+}
+
+fn removed_with(manager: Manager, name: &str) -> Result<Vec<String>, String> {
+    let ask = |program: &str, arguments: &[&str]| {
+        let answer = Command::new(program)
+            .args(arguments)
+            .env("LC_ALL", "C.UTF-8")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not run {program}: {error}"))?;
+        let text = [answer.stdout, answer.stderr].concat();
+        Ok::<_, String>((answer.status.success(), String::from_utf8_lossy(&text).into_owned()))
+    };
+    match manager {
+        Manager::Pacman => {
+            let (works, text) = ask("pacman", &["-Rsp", "--print-format", "%n", "--", name])?;
+            if works {
+                return Ok(text.lines().filter(|line| is_safe(line)).map(String::from).collect());
+            }
+            let mut needing: Vec<_> = text
+                .lines()
+                .filter_map(|line| line.split(" required by ").nth(1))
+                .map(|other| other.trim().to_string())
+                .collect();
+            needing.dedup();
+            Err(cannot_remove(name, &needing))
+        }
+        Manager::Apt => {
+            let (works, text) = ask("apt-get", &["-s", "remove", "--", name])?;
+            if text.contains("essential packages will be removed") {
+                return Err(format!("{name} can't be removed: the system does not work without it"));
+            }
+            if !works {
+                return Err(cannot_remove(name, &needing_in_apt(&text, name)));
+            }
+            let removed = text.lines().filter_map(|line| line.strip_prefix("Remv "));
+            Ok(removed.filter_map(|line| line.split(' ').next()).map(String::from).collect())
+        }
+        // Without rights dnf does not say. rpm names what needs a package, and
+        // then what needs those.
+        Manager::Dnf => {
+            let mut removed = vec![name.to_string()];
+            loop {
+                let mut arguments = vec!["-e", "--test", "--"];
+                arguments.extend(removed.iter().map(String::as_str));
+                let (works, text) = ask("rpm", &arguments)?;
+                let needing = needing_in_rpm(&text);
+                let new: Vec<_> =
+                    needing.into_iter().filter(|other| !removed.contains(other)).collect();
+                if new.is_empty() {
+                    let unclear = !works && !text.contains("lock");
+                    return if unclear { Err(format!("{name} can't be removed")) } else { Ok(removed) };
+                }
+                removed.extend(new);
+            }
+        }
+    }
+}
+
+fn cannot_remove(name: &str, needing: &[String]) -> String {
+    match needing {
+        [] => format!("{name} can't be removed"),
+        [one] => format!("{name} can't be removed: {one} needs it"),
+        [one, others @ ..] => {
+            format!("{name} can't be removed: {one} and {} more need it", others.len())
+        }
+    }
+}
+
+/// Finds " other : Depends: name (>= 1) but it is not going to be installed".
+fn needing_in_apt(text: &str, name: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.split_once(" : Depends: "))
+        .filter(|(_, needed)| needed.split(' ').next() == Some(name))
+        .map(|(other, _)| other.trim().to_string())
+        .collect()
+}
+
+/// Finds "… is needed by (installed) name-version-release.arch".
+fn needing_in_rpm(text: &str) -> Vec<String> {
+    let mut names: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split(" is needed by (installed) ").nth(1))
+        .filter_map(|package| package.trim().rsplitn(3, '-').nth(2))
+        .map(String::from)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Whether one of Omarchy's installers asks things, for which it needs a window.
+pub fn asks_questions(task: PackageTask, name: &str) -> bool {
+    if task != PackageTask::InstallOmarchy || !is_safe(name) {
+        return false;
+    }
+    let words: Vec<_> = name.split(' ').collect();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // The last words may be a choice, and not part of the program's name.
+    let script = (1..=words.len()).rev().find_map(|count| {
+        let program = format!("omarchy-install-{}", words[..count].join("-"));
+        std::env::split_paths(&path).find_map(|dir| std::fs::read_to_string(dir.join(&program)).ok())
+    });
+    script.is_none_or(|script| {
+        ["gum choose", "gum confirm", "gum input", "omarchy-launch-floating-terminal"]
+            .iter()
+            .any(|question| script.contains(question))
+    })
+}
+
+/// Runs `line` in a window, for installers that ask questions.
+pub fn in_terminal(line: &str) -> Result<Vec<String>, String> {
+    const OMARCHY_WINDOW: &str = "omarchy-launch-floating-terminal-with-presentation";
+    if terminal::is_installed(OMARCHY_WINDOW) {
+        return Ok(vec![OMARCHY_WINDOW.to_string(), line.to_string()]);
+    }
+    let script = format!("{line}; echo; printf 'Press Enter to close. '; read -r _");
+    terminal::wrap_in_terminal(vec!["sh".to_string(), "-c".to_string(), script])
+        .ok_or_else(|| "No terminal was found".to_string())
+}
+
+/// The package that a file belongs to.
+pub fn owner_of(file: &Path) -> Option<String> {
+    let file = file.to_str()?;
+    let answer = match Manager::here()? {
+        Manager::Pacman => output("pacman", &["-Qqo", "--", file]),
+        Manager::Apt => output("dpkg-query", &["-S", "--", file]),
+        Manager::Dnf => output("rpm", &["-qf", "--qf", "%{NAME}\n", "--", file]),
+    };
+    // dpkg writes "name:amd64: /the/file".
+    let answer = answer.ok()?;
+    let name = answer.lines().next()?.split([':', ',']).next()?;
+    is_safe(name).then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OFFERED: &str = "omarchy/firefox 162.0-1
+    Fast, Private & Safe Web Browser
+omarchy/firefox-i18n-ach 162.0-2
+    Acholi language pack for Firefox
+extra/foot 1.28.0-2 [installed]
+    Fast Wayland terminal
+extra/firefox 161.0-1 (group one) [installed: 160.0-1]
+    Browser
+extra/w3m 0.5-1
+    Text-based web browser
+";
+    const INSTALLED: &str = "local/foot 1.28.0-2
+    Fast Wayland terminal
+local/my-aur-app 1-1
+    From the AUR
+local/firefox 160.0-1
+    Browser
+";
+
+    fn catalogue() -> Catalogue {
+        let json = r#"{"ok":true,"commands":[
+            {"route":"omarchy install service signal","args":null,"summary":"Install Signal."},
+            {"route":"omarchy install browser","args":"<firefox|zen>","summary":"Install a browser"},
+            {"route":"omarchy install ai cli","args":"[--check] <agent>","summary":"x"},
+            {"route":"omarchy install hermes cli","args":"<--check|--now>","summary":"x"},
+            {"route":"omarchy install dictation hex","args":"[--background]","summary":"x"},
+            {"route":"omarchy theme set","args":"<name>","summary":"x"}]}"#;
+        Catalogue {
+            packages: merge(read_pacman(OFFERED), read_pacman(INSTALLED), "foot\nmy-aur-app\n"),
+            installers: installers(json),
+            changed: Vec::new(),
+        }
+    }
+
+    fn found(query: &str) -> Vec<(String, PackageTask, String)> {
+        search(query, false)
+    }
+
+    fn search(query: &str, installed: bool) -> Vec<(String, PackageTask, String)> {
+        let items = catalogue().search(query, installed, 10).into_iter();
+        items
+            .filter_map(|item| match item.kind {
+                ResultKind::Package { name, task, source } => Some((name, task, source)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_packages_and_puts_the_closest_first() {
+        let names: Vec<_> = found("Firefox").into_iter().map(|(name, ..)| name).collect();
+        assert_eq!(names, ["firefox", "browser firefox", "firefox-i18n-ach"], "each only once");
+        assert_eq!(found("firefox")[0].1, PackageTask::Remove, "it is installed");
+        assert_eq!(found("zen")[0].1, PackageTask::InstallOmarchy);
+        assert!(found("brows").is_empty(), "only whole words of a description");
+        assert_eq!(found("text browser")[0].0, "w3m", "by its description");
+        assert_eq!(found("w3m")[0], ("w3m".into(), PackageTask::Install, "Arch".into()));
+        assert!(found("nothing-like-it").is_empty());
+    }
+
+    #[test]
+    fn lists_what_was_installed_by_choice() {
+        let names: Vec<_> = found(" ").into_iter().map(|(name, ..)| name).collect();
+        assert_eq!(names, ["foot", "my-aur-app"]);
+        let first = catalogue().search("", false, 10).remove(0);
+        assert!(matches!(first.kind, ResultKind::Command { id } if id == "ntem.updates"));
+        let removable: Vec<_> = search("", true).into_iter().map(|(name, ..)| name).collect();
+        assert_eq!(removable, ["foot", "my-aur-app"]);
+        assert_eq!(search("firefox", true).len(), 1, "not what could be installed");
+    }
+
+    #[test]
+    fn offers_omarchys_installers_that_need_no_more_than_a_choice() {
+        let all = catalogue().installers.into_iter();
+        let all: Vec<_> = all.map(|found| (found.title, found.arguments)).collect();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(
+            all,
+            [
+                pair("Signal", "service signal"),
+                pair("Firefox", "browser firefox"),
+                pair("Zen", "browser zen"),
+                pair("Hex", "dictation hex"),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_answers_from_the_aur() {
+        let json = br#"{"resultcount":4,"results":[
+            {"Name":"zed-git","Description":"Editor","Popularity":0.5,"OutOfDate":1700000000},
+            {"Name":"zedless","Description":null,"Popularity":3.5,"OutOfDate":null},
+            {"Name":"x; rm","Description":"","Popularity":9},
+            {"Name":"zed","Description":"Editor","Popularity":0.1}]}"#;
+        let items = read_aur(json, "zed", &HashSet::from(["zedless"]), 10).unwrap();
+        let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["zed", "zedless", "zed-git"]);
+        assert_eq!(items[2].subtitle.as_deref(), Some("Out of date · Editor"));
+        assert!(matches!(items[1].kind, ResultKind::Package { task: PackageTask::Remove, .. }));
+        let error = read_aur(br#"{"error":"Too many package results."}"#, "a", &HashSet::new(), 10);
+        assert_eq!(error.unwrap_err(), "The AUR says: Too many package results");
+    }
+
+    #[test]
+    fn runs_only_what_it_should() {
+        use PackageTask::{Install, InstallAur, InstallOmarchy, Remove, Update, UpdateSome};
+        let line = |task, name| shell_line(Manager::Pacman, task, name, Some("yay"), true);
+        assert_eq!(line(Install, "gtk+3.0").unwrap(), "sudo pacman -S --needed --noconfirm -- gtk+3.0");
+        assert_eq!(line(Remove, "foot").unwrap(), "sudo pacman -Rns --noconfirm -- foot");
+        assert_eq!(line(InstallAur, "zed-git").unwrap(), "yay -S --needed --noconfirm -- zed-git");
+        assert_eq!(line(InstallOmarchy, "browser zen").unwrap(), "omarchy install browser zen");
+        assert_eq!(line(Update, "").unwrap(), "omarchy-update -y");
+        let plain = |manager, task, name| shell_line(manager, task, name, None, false);
+        assert_eq!(plain(Manager::Pacman, Update, "").unwrap(), "sudo pacman -Syu --noconfirm");
+        assert!(plain(Manager::Pacman, InstallAur, "zed-git").is_err());
+        assert!(plain(Manager::Apt, Install, "g++").unwrap().ends_with("force-confold install -- g++"));
+        assert_eq!(plain(Manager::Dnf, Remove, "foot").unwrap(), "sudo dnf remove -y -- foot");
+        assert_eq!(line(UpdateSome, "@system zed-git").unwrap(), "omarchy-update -y");
+        assert_eq!(line(UpdateSome, "a b").unwrap(), "yay -S --aur --noconfirm -- a b");
+        assert_eq!(
+            shell_line(Manager::Pacman, UpdateSome, "a @system", Some("paru"), false).unwrap(),
+            "sudo pacman -Syu --noconfirm && paru -S --aur --noconfirm -- a"
+        );
+        assert!(plain(Manager::Pacman, UpdateSome, "a").is_err());
+        assert!(plain(Manager::Dnf, UpdateSome, "a b").unwrap().ends_with("--refresh -- a b"));
+        assert!(plain(Manager::Apt, UpdateSome, "a; b").is_err());
+        assert!(plain(Manager::Apt, UpdateSome, "a -b").is_err());
+        for name in ["", "a b", "--root=/", "a;reboot", "$(reboot)", "a\nb", "a'b"] {
+            assert!(line(Install, name).is_err(), "{name:?}");
+            assert!(line(Remove, name).is_err(), "{name:?}");
+        }
+        for name in ["", "a  b", "browser --now", "a;b"] {
+            assert!(line(InstallOmarchy, name).is_err(), "{name:?}");
+        }
+    }
+    #[test]
+    fn tells_what_else_changes() {
+        let rpm = "error: Failed dependencies:\n\tlibx.so()(64bit) is needed by (installed) foo-bar-1.0-2.fc44.x86_64\n\tx is needed by (installed) foo-bar-1.0-2.fc44.x86_64\n";
+        assert_eq!(needing_in_rpm(rpm), ["foo-bar"]);
+        let apt = "'https://x/a.deb' a_1.deb 100 SHA256:0\n'https://x/b.deb' b_1.deb 20 SHA256:0\n";
+        assert_eq!(download_of_apt(apt), 120);
+        let apt = " dpkg : Depends: tar (>= 1.28-1) but it is not going to be installed\n       Recommends: x\n";
+        let needing = needing_in_apt(apt, "tar");
+        assert_eq!(cannot_remove("tar", &needing), "tar can't be removed: dpkg needs it");
+    }
+
+    #[test]
+    fn knows_the_package_manager_of_a_system() {
+        let of = |release| Manager::of_system(release);
+        assert_eq!(of("NAME=\"Omarchy\"\nID=omarchy\nID_LIKE=arch"), Some(Manager::Pacman));
+        assert_eq!(of("ID=ubuntu\nID_LIKE=debian"), Some(Manager::Apt));
+        assert_eq!(of("ID=linuxmint\nID_LIKE=\"ubuntu debian\""), Some(Manager::Apt));
+        assert_eq!(of("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\""), Some(Manager::Dnf));
+        assert_eq!(of("ID=nixos\nVARIANT_ID=arch"), None);
+    }
+
+    #[test]
+    fn reads_the_lists_of_apt_and_dnf() {
+        let apt = merge(
+            read_apt("vlc - multimedia player - and streamer\ng++ - GNU C++ compiler\n", "Debian"),
+            read_dpkg("ii \tg++\tGNU C++ compiler\nrc \tvlc\tmultimedia player\n"),
+            "g++\n",
+        );
+        assert_eq!(apt[0].about, "multimedia player - and streamer");
+        assert!(!apt[0].installed, "only its settings are left");
+        assert!(apt[1].installed && apt[1].chosen);
+        let offered = "foot\tTerminal\nfoot\tTerminal\n";
+        let dnf = merge(read_tabs(offered, "Fedora"), read_tabs("foot\tTerminal\n", ""), "");
+        assert_eq!(dnf.len(), 1, "one for each processor type");
+        assert_eq!((dnf[0].source.as_str(), dnf[0].installed), ("Fedora", true));
+    }
+    /// `packaging/build.sh` runs this on each system Ntem has a package for.
+    #[test]
+    #[ignore = "needs pacman, apt or dnf, and its lists of packages"]
+    fn reads_the_packages_of_this_system() {
+        let started = std::time::Instant::now();
+        let catalogue = Catalogue::read().unwrap();
+        let count = |kept: fn(&&Package) -> bool| catalogue.packages.iter().filter(kept).count();
+        println!(
+            "{:?}: {} packages, {} installed, {} by choice, {} installers, in {:?}",
+            Manager::here().unwrap(),
+            catalogue.packages.len(),
+            count(|package| package.installed),
+            count(|package| package.chosen),
+            catalogue.installers.len(),
+            started.elapsed(),
+        );
+        assert!(catalogue.is_current());
+        assert!(count(|package| !package.installed) > 1000);
+        let first = |query: &str| {
+            let items = catalogue.search(query, false, 50).into_iter();
+            let mut packages = items.filter_map(|item| match item.kind {
+                ResultKind::Package { name, task, source } if name == query => Some((task, source)),
+                _ => None,
+            });
+            packages.next()
+        };
+        let (task, _) = first("bash").unwrap();
+        assert_eq!(task, PackageTask::Remove, "it is installed");
+        let other = catalogue.packages.iter().find(|package| !package.installed).unwrap();
+        let (task, source) = first(&other.name).unwrap();
+        assert_eq!(task, PackageTask::Install);
+        assert!(!source.is_empty());
+        assert_eq!(owner_of(Path::new("/usr/bin/bash")).as_deref(), Some("bash"));
+        assert_eq!(owner_of(Path::new("/nonexistent")), None);
+        // Much needs these, so they can't go alone. apt sees bash as a given.
+        let needed = if Manager::here() == Some(Manager::Apt) { "dpkg-dev" } else { "bash" };
+        let removal = plan(PackageTask::Remove, needed, None);
+        println!("removing {needed}: {removal:?}");
+        assert!(removal.map_or_else(|error| error.contains("need"), |plan| !plan.also_removed.is_empty()));
+        let install = plan(PackageTask::Install, "figlet", None).unwrap();
+        println!("installing figlet: {install:?}");
+        assert!(install.download.is_some() || Manager::here() == Some(Manager::Dnf));
+    }
+}

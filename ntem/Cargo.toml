@@ -28,6 +28,9 @@ wayland-protocols-misc = { version = "0.3", features = ["client"] }
 # Already part of Tauri. Hands Wi-Fi passwords to NetworkManager.
 gio = "0.18"
 
+# Already part of nearly everything here. Opens a terminal nobody sees.
+libc = "0.2"
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

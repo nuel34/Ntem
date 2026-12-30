@@ -6,6 +6,7 @@ mod clipboard_history;
 mod desktop;
 mod instance;
 mod launch;
+mod package_job;
 mod paste;
 mod secret_clipboard;
 mod wifi;
@@ -32,18 +33,20 @@ use std::{
 use tauri::{Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
 use ntem_core::{
-    app_index::index_applications,
+    app_index::{desktop_files, index_applications},
     calculator, command_palette,
     command_palette::builtin_commands,
     currencies, desktop_exec, exchange_rates,
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
+    packages::{self, Catalogue},
+    updates::Updates,
     rank::Ranker,
     snippets::{Snippet, SnippetStore},
     terminal, units,
     usage::UsageStore,
     web_search,
-    ResultItem, ResultKind,
+    PackageTask, ResultItem, ResultKind,
 };
 
 /// Long enough for a small program that asks a website.
@@ -66,6 +69,9 @@ struct LauncherIndex {
     file_searches: AtomicUsize,
     extensions: RwLock<extensions::Loaded>,
     latest_query: Mutex<String>,
+    /// Read when it is first needed.
+    packages: Mutex<Option<Arc<Catalogue>>>,
+    updates: Mutex<Option<Updates>>,
     refreshing: AtomicBool,
 }
 
@@ -411,6 +417,115 @@ fn search_file_contents(
     ))
 }
 
+fn catalogue(index: &LauncherIndex) -> Result<Arc<Catalogue>, String> {
+    let mut kept = index
+        .packages
+        .lock()
+        .map_err(|_| "Package lock was poisoned".to_string())?;
+    if let Some(catalogue) = kept.as_ref().filter(|catalogue| catalogue.is_current()) {
+        return Ok(Arc::clone(catalogue));
+    }
+    let catalogue = Arc::new(Catalogue::read()?);
+    *kept = Some(Arc::clone(&catalogue));
+    Ok(catalogue)
+}
+
+#[tauri::command]
+fn can_manage_packages() -> bool {
+    packages::supported()
+}
+
+#[tauri::command(async)]
+fn search_packages(
+    query: String,
+    installed: bool,
+    index: State<'_, LauncherIndex>,
+) -> Result<Vec<ResultItem>, String> {
+    let query = query.trim();
+    let mut results = catalogue(&index)?.search(query, installed, 50);
+    if !installed && query.chars().count() >= 2 && packages::aur_helper().is_some() {
+        results.push(ResultItem {
+            title: format!("Search the AUR for “{query}”"),
+            subtitle: Some("Packages that anyone can add. Asks its website".to_string()),
+            kind: ResultKind::Command { id: format!("ntem.aur:{query}") },
+        });
+    }
+    Ok(results)
+}
+
+#[tauri::command(async)]
+fn search_updates(
+    query: String,
+    index: State<'_, LauncherIndex>,
+) -> Result<Vec<ResultItem>, String> {
+    // Whoever asks meanwhile waits for the same answer.
+    let mut kept = index
+        .updates
+        .lock()
+        .map_err(|_| "Update lock was poisoned".to_string())?;
+    if !kept.as_ref().is_some_and(Updates::is_current) {
+        *kept = None;
+        *kept = Some(Updates::read()?);
+    }
+    Ok(kept.as_ref().map_or(Vec::new(), |updates| updates.search(&query)))
+}
+
+#[tauri::command(async)]
+fn search_aur(query: String, index: State<'_, LauncherIndex>) -> Result<Vec<ResultItem>, String> {
+    catalogue(&index)?.search_aur(&query, 50)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackagePlan {
+    #[serde(flatten)]
+    plan: packages::Plan,
+    needs_password: bool,
+    asks_questions: bool,
+}
+
+/// What to show before a change to the software.
+#[tauri::command(async)]
+fn plan_package(
+    task: PackageTask,
+    name: String,
+    index: State<'_, LauncherIndex>,
+) -> Result<PackagePlan, String> {
+    let updating = matches!(task, PackageTask::Update | PackageTask::UpdateSome);
+    let known = updating
+        .then(|| index.updates.lock().ok()?.as_ref()?.known_download(task, &name))
+        .flatten();
+    Ok(PackagePlan {
+        plan: packages::plan(task, &name, known)?,
+        needs_password: package_job::needs_password(),
+        asks_questions: packages::asks_questions(task, &name),
+    })
+}
+
+#[tauri::command(async)]
+fn change_package(
+    app: tauri::AppHandle,
+    task: PackageTask,
+    name: String,
+    password: String,
+) -> Result<(), String> {
+    if packages::asks_questions(task, &name) {
+        let command = packages::in_terminal(&packages::command_line(task, &name)?)?;
+        let mut window = ProcessCommand::new(&command[0]);
+        return launch::start("ntem-packages", window.args(&command[1..]));
+    }
+    package_job::start(app, task, name, password)
+}
+
+/// The package that an app came with, to remove it.
+#[tauri::command(async)]
+fn package_of_app(id: String) -> Result<String, String> {
+    desktop_files(&id)
+        .iter()
+        .find_map(|file| packages::owner_of(file))
+        .ok_or_else(|| "This app did not come from the package manager".to_string())
+}
+
 #[tauri::command(async)]
 fn search_emoji(query: String, usage: State<'_, UsageStore>) -> Vec<ResultItem> {
     ntem_core::emoji::search(&query, &usage.emoji(), 60)
@@ -703,6 +818,15 @@ fn search_results(
                 .first()
                 .map(|shortcut| web_search::result(shortcut, query)),
         );
+        if packages::supported() {
+            results.push(ResultItem {
+                title: format!("Find “{query}” to install"),
+                subtitle: None,
+                kind: ResultKind::Command {
+                    id: format!("ntem.packages:{query}"),
+                },
+            });
+        }
     }
     if query.chars().count() >= 2 {
         results.push(ResultItem {
@@ -944,6 +1068,7 @@ async fn open_result(
             Err("Connections have commands of their own".to_string())
         }
         ResultKind::Emoji { text } => copy_text(text).await,
+        ResultKind::Package { .. } => Err("Software changes go through a password".to_string()),
         ResultKind::Window { id, .. } => {
             // Ntem holds on to the keyboard while it shows, so it has to go first.
             if let Some(window) = app.get_webview_window("main") {
@@ -1150,6 +1275,7 @@ fn main() {
         match argument.as_str() {
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
+            package_job::ARGUMENT => std::process::exit(package_job::run()),
             _ => {
                 eprintln!("Usage: ntem [--toggle | --background]");
                 eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");
@@ -1171,7 +1297,12 @@ fn main() {
 
     desktop::move_from_old_name();
     let applications = index_applications();
-    let commands = builtin_commands();
+    let mut commands = builtin_commands();
+    if !packages::supported() {
+        commands.retain(|item| {
+            !matches!(&item.kind, ResultKind::Command { id } if id == "ntem.packages" || id == "ntem.updates")
+        });
+    }
     // Whether the tray or a second `ntem` can show the window again.
     let can_come_back = Arc::new(AtomicBool::new(false));
     let found_way_back = Arc::clone(&can_come_back);
@@ -1186,6 +1317,8 @@ fn main() {
             file_searches: AtomicUsize::new(0),
             extensions: RwLock::default(),
             latest_query: Mutex::default(),
+            packages: Mutex::default(),
+            updates: Mutex::default(),
             refreshing: AtomicBool::new(false),
         })
         .setup(move |app| {
@@ -1299,6 +1432,13 @@ fn main() {
             search_results,
             search_files,
             search_emoji,
+            can_manage_packages,
+            search_packages,
+            search_aur,
+            search_updates,
+            package_of_app,
+            plan_package,
+            change_package,
             search_windows,
             search_wifi,
             search_bluetooth,

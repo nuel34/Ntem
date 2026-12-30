@@ -10,11 +10,13 @@ pub mod exchange_rates;
 pub mod units;
 pub mod extensions;
 pub mod file_search;
+pub mod packages;
 pub mod rank;
 pub mod snippets;
 pub mod system_control;
 pub mod terminal;
 pub mod usage;
+pub mod updates;
 pub mod web_search;
 
 /// A single result item shown in the launcher.
@@ -26,6 +28,20 @@ pub struct ResultItem {
     pub subtitle: Option<String>,
     /// What kind of result this is.
     pub kind: ResultKind,
+}
+
+/// What choosing a package does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PackageTask {
+    Install,
+    InstallAur,
+    InstallOmarchy,
+    Remove,
+    /// Everything there is.
+    Update,
+    /// Only the packages named, with spaces between them.
+    UpdateSome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -74,6 +90,13 @@ pub enum ResultKind {
     SystemControl { action: SystemControlAction },
     ClipboardHistory { id: u64 },
     Web { url: String },
+    Package {
+        /// The package, or what follows `omarchy install`.
+        name: String,
+        task: PackageTask,
+        /// Where it comes from, such as "Debian".
+        source: String,
+    },
     Extension {
         id: String,
         action: extensions::ExtensionAction,

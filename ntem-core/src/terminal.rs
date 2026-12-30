@@ -30,7 +30,7 @@ fn wrap_with(command: Vec<String>, installed: impl Fn(&str) -> bool) -> Option<V
     Some(wrapped)
 }
 
-fn is_installed(program: &str) -> bool {
+pub fn is_installed(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| Path::is_file(&dir.join(program))))
 }

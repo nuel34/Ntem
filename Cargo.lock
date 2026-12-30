@@ -2079,6 +2079,7 @@ dependencies = [
  "base64 0.22.1",
  "fuzzy-matcher",
  "gio",
+ "libc",
  "ntem-core",
  "ntem-hotkey",
  "serde",

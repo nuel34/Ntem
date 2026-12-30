@@ -85,7 +85,7 @@ fn scope_name(id: &str, pid: u32) -> String {
     format!("app-ntem-{name}-{pid}.scope")
 }
 
-fn move_to_own_scope(id: &str, pid: u32) -> Result<(), String> {
+pub fn move_to_own_scope(id: &str, pid: u32) -> Result<(), String> {
     let name = scope_name(id, pid);
     let properties: Vec<(&str, Variant)> = vec![
         ("Description", format!("{id}, opened from Ntem").to_variant()),

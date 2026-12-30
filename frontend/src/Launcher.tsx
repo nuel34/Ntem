@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIcon, canPaste, type ResultItem } from "./api";
+import { api, appIcon, canManagePackages, canPaste, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
 import type { AppSettings } from "./settings";
 
@@ -10,6 +10,9 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.files-on": "folder",
   "ntem.wifi": "wifi",
   "ntem.bluetooth": "bluetooth",
+  "ntem.packages": "package",
+  "ntem.updates": "restart",
+  "ntem.aur": "package",
   "ntem.windows": "windows",
   "ntem.emoji": "smile",
   "ntem.clipboard": "clipboard",
@@ -57,6 +60,14 @@ function describe({ kind }: ResultItem): Description {
     return { icon: "power", label: "Switch", action: kind.Switch.on ? "Turn on" : "Turn off" };
   }
   if ("Window" in kind) return { icon: "windows", label: "Window", action: "Switch" };
+  if ("Package" in kind) {
+    const { task, source } = kind.Package;
+    if (task === "update") return { icon: "restart", label: "", action: "Update" };
+    if (task === "updateSome") return { icon: "package", label: source, action: "Update" };
+    return task === "remove"
+      ? { icon: "package", label: "Installed", action: "Remove" }
+      : { icon: "package", label: source, action: "Install" };
+  }
   if ("Emoji" in kind) return { icon: "smile", label: "Emoji", action: "Copy" };
   if ("Calculation" in kind) {
     return { icon: "calculator", label: "Result", action: "Copy result" };
@@ -89,7 +100,47 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
-type View = "root" | "files" | "windows" | "emoji" | "wifi" | "bluetooth";
+/** What ticking an update stands for: all of Arch's system packages share one. */
+function tickName(item: ResultItem) {
+  if (!("Package" in item.kind)) return "";
+  return item.kind.Package.task === "updateSome" ? item.kind.Package.name : "";
+}
+
+/** What is about to change, as there is no terminal to show it. */
+function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; listed: ResultItem[] }) {
+  if (!("Package" in item.kind)) return null;
+  const { task, name } = item.kind.Package;
+  const waits = (source: string) =>
+    listed.some(({ kind }) => "Package" in kind && kind.Package.source === source);
+  const skipsSystem = task === "updateSome" && !name.split(" ").includes("@system") && waits("System");
+  const others = plan.alsoRemoved;
+  const notes = [
+    task === "installAur" &&
+      "Anyone can add packages to the AUR, and nobody checks them all. Install only what you trust.",
+    others.length > 0 &&
+      `This also removes ${others.slice(0, 12).join(", ")}${
+        others.length > 12 ? ` and ${others.length - 12} more` : ""
+      }.`,
+    skipsSystem &&
+      "The system has updates too. If one of these stops working, update the system as well.",
+    plan.withAur && waits("AUR") && "Omarchy updates your AUR packages along with the system.",
+    plan.download && `Downloads ${(plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
+    (skipsSystem || (task === "update" && waits("AUR")) || (plan.withAur && waits("AUR"))) &&
+      "The size of AUR packages can't be told beforehand.",
+    plan.asksQuestions
+      ? "This one asks questions, so it opens in a terminal."
+      : "This runs in the background. You can close Ntem, and it tells you when it is done.",
+  ];
+  const title = `${describe(item).action} ${item.title}`;
+  return (
+    <div className="tips">
+      <h2 className="group">{title}</h2>
+      {notes.map((note) => note && <p className="change-note" key={note}>{note}</p>)}
+    </div>
+  );
+}
+
+type View = "root" | "files" | "packages" | "uninstall" | "updates" | "windows" | "emoji" | "wifi" | "bluetooth";
 
 const VIEWS: Record<
   Exclude<View, "root">,
@@ -106,6 +157,24 @@ const VIEWS: Record<
     placeholder: "Search files by name or by what is inside",
     empty: "No files in your home folder yet.",
     search: api.searchFiles,
+  },
+  packages: {
+    typed: /^(?:install|pkg)\s(.*)$/i,
+    placeholder: "Search apps and packages to install or remove",
+    empty: "",
+    search: api.searchPackages,
+  },
+  uninstall: {
+    typed: /^uninstall\s(.*)$/i,
+    placeholder: "Search what is installed, to remove it",
+    empty: "",
+    search: api.searchInstalled,
+  },
+  updates: {
+    typed: /^updates?\s(.*)$/i,
+    placeholder: "Search the updates",
+    empty: "Everything is up to date.",
+    search: api.searchUpdates,
   },
   windows: {
     typed: /^windows?\s(.*)$/i,
@@ -256,6 +325,9 @@ export default function Launcher({
   // The network whose password is being typed.
   const [joining, setJoining] = useState<string | null>(null);
   const [password, setPassword] = useState("");
+  // The change to the software that waits for the password.
+  const [change, setChange] = useState<{ item: ResultItem; plan: PackagePlan } | null>(null);
+  const [progress, setProgress] = useState<PackageProgress | null>(null);
   const [passwordShown, setPasswordShown] = useState(false);
   const collapsed = compact && view === "root" && !query.trim() && !browsing;
   const upToDate = found?.query === query && found.view === view;
@@ -264,9 +336,25 @@ export default function Launcher({
   const [pasteWorks, setPasteWorks] = useState(false);
   useEffect(() => void canPaste().then(setPasteWorks), []);
   const pastes = pasteWorks && settings.pasteDirectly;
+  const [managesPackages, setManagesPackages] = useState(false);
+  useEffect(() => void canManagePackages().then(setManagesPackages), []);
+  useEffect(() => {
+    const stop = listen<PackageProgress>("ntem://packages", ({ payload }) => {
+      setProgress(payload.running ? payload : null);
+      setTicked([]);
+      if (payload.failed) setError(payload.message);
+      // What is installed has changed.
+      if (!payload.running) setShown((count) => count + 1);
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const items = found?.items ?? [];
+  // Finding updates takes seconds, in which the last list has no place here.
+  const findsUpdates = view === "updates" && found?.view !== "updates";
+  const items = findsUpdates ? [] : found?.items ?? [];
+  // The updates chosen one by one.
+  const [ticked, setTicked] = useState<string[]>([]);
   const current = items[selected];
   // For lists that refresh by themselves, to stay on the same item.
   const latest = useRef({ found, current });
@@ -297,7 +385,7 @@ export default function Launcher({
             if (cancelled) return;
             const before = latest.current;
             const refreshed =
-              (view === "wifi" || view === "bluetooth") &&
+              (view === "wifi" || view === "bluetooth" || view === "updates") &&
               before.found?.view === view &&
               before.found.query === query;
             const place = refreshed
@@ -390,11 +478,13 @@ export default function Launcher({
 
   function openView(next: View, text: string) {
     setView(next);
+    setTicked([]);
     changeQuery(text);
   }
 
   function stopJoining() {
     setJoining(null);
+    setChange(null);
     setPassword("");
     setPasswordShown(false);
   }
@@ -441,6 +531,61 @@ export default function Launcher({
     }
   }
 
+  /** Shows what the AUR has in place of the packages listed now. */
+  async function searchAur(text: string) {
+    if (latestBusy.current) return;
+    const asked = latest.current.found;
+    setBusy("Asking the AUR…");
+    setError("");
+    try {
+      const next = await api.searchAur(text);
+      // Something else may have been typed by now.
+      if (latest.current.found !== asked || !asked) return;
+      setFound({ ...asked, items: next, contentsAt: next.length });
+      setSelected(0);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** Shows what a change to the software would do, and asks for the password. */
+  async function planChange(item: ResultItem) {
+    if (latestBusy.current || !("Package" in item.kind)) return;
+    const { task, name } = item.kind.Package;
+    const asked = latest.current.found;
+    setBusy("Looking at what would change…");
+    setError("");
+    try {
+      const plan = await api.planPackage(task, name);
+      if (latest.current.found === asked) setChange({ item, plan });
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function makeChange() {
+    if (!change || busy || !("Package" in change.item.kind)) return;
+    const { task, name } = change.item.kind.Package;
+    const { asksQuestions, needsPassword } = change.plan;
+    if (needsPassword && !asksQuestions && !password) return;
+    setBusy(needsPassword && !asksQuestions ? "Checking the password…" : "Starting…");
+    setError("");
+    try {
+      await api.changePackage(task, name, password);
+      stopJoining();
+      if (asksQuestions) await getCurrentWindow().hide();
+    } catch (reason) {
+      setError(String(reason));
+      setPassword("");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function join() {
     if (!joining || !password || busy) return;
     const joined = await changeConnection(`Connecting to ${joining}…`, () =>
@@ -454,6 +599,7 @@ export default function Launcher({
   function reset() {
     stopJoining();
     setView("root");
+    setTicked([]);
     changeQuery("");
     setBrowsing(false);
   }
@@ -466,6 +612,7 @@ export default function Launcher({
 
   const activate = useCallback(
     async (item: ResultItem) => {
+      if ("Package" in item.kind) return await planChange(item);
       if ("Wifi" in item.kind || "Bluetooth" in item.kind || "Switch" in item.kind) {
         return useConnection(item);
       }
@@ -475,6 +622,12 @@ export default function Launcher({
       if (id === "ntem.settings") return onOpenSettings();
       if (id === "ntem.quit") return void api.quit();
       if (id === "ntem.files") return openView("files", "");
+      if (id === "ntem.packages") return openView("packages", "");
+      if (id === "ntem.updates") return openView("updates", "");
+      if (id.startsWith("ntem.packages:")) {
+        return openView("packages", id.slice("ntem.packages:".length));
+      }
+      if (id.startsWith("ntem.aur:")) return searchAur(id.slice("ntem.aur:".length));
       if (id === "ntem.windows") return openView("windows", "");
       if (id === "ntem.emoji") return openView("emoji", "");
       if (id.startsWith("ntem.files:")) return openView("files", id.slice("ntem.files:".length));
@@ -500,7 +653,7 @@ export default function Launcher({
   function moreActions(item: ResultItem): Action[] {
     const { kind } = item;
     if ("Application" in kind) {
-      const { exec, actions: ways } = kind.Application;
+      const { exec, id, actions: ways } = kind.Application;
       const { pinnedApps } = settings;
       const pinned = pinnedApps.includes(exec);
       return [
@@ -520,6 +673,15 @@ export default function Launcher({
                 : [...pinnedApps, exec],
             }),
         },
+        ...(managesPackages
+          ? [
+              {
+                label: "Uninstall",
+                icon: "delete" as const,
+                run: async () => openView("uninstall", await api.packageOfApp(id)),
+              },
+            ]
+          : []),
       ];
     }
     if ("File" in kind) {
@@ -601,7 +763,30 @@ export default function Launcher({
     }
   }
 
+  /** Ticks an update, or takes the tick away. */
+  function tick(name: string) {
+    setTicked((names) =>
+      names.includes(name) ? names.filter((other) => other !== name) : [...names, name],
+    );
+  }
+
+  /** Updates what is ticked, or everything. */
+  function update() {
+    const some = ticked.length > 0;
+    const title = !some
+      ? "everything"
+      : ticked.map((name) => (name === "@system" ? "the system" : name)).join(", ");
+    void planChange({
+      title,
+      subtitle: null,
+      kind: {
+        Package: { name: ticked.join(" "), task: some ? "updateSome" : "update", source: "" },
+      },
+    });
+  }
+
   function choose(item: ResultItem) {
+    if (view === "updates") return update();
     if (questionFor(item) && !confirming) {
       setConfirming(true);
       return;
@@ -658,7 +843,11 @@ export default function Launcher({
       if (collapsed) setBrowsing(true);
       else if (items.length > 0) select((selected + step + items.length) % items.length);
     };
-    if (event.key === "ArrowDown") move(1);
+    if (event.key === " " && view === "updates") {
+      event.preventDefault();
+      const name = current && tickName(current);
+      if (name && !event.repeat) tick(name);
+    } else if (event.key === "ArrowDown") move(1);
     else if (event.key === "ArrowUp") move(-1);
     else if (event.key === "Enter") {
       event.preventDefault();
@@ -687,6 +876,16 @@ export default function Launcher({
       if (index >= found.contentsAt) return "Inside files";
       return found.query.trim() ? "Names" : "Recent files";
     }
+    if (found?.view === "packages" || found?.view === "uninstall") {
+      return !found.query.trim() && "Package" in item.kind && item.kind.Package.task === "remove"
+        ? "Installed"
+        : "";
+    }
+    if (found?.view === "updates") {
+      if (!("Package" in item.kind)) return "";
+      const { source } = item.kind.Package;
+      return source === "System" ? "System, updated together" : source;
+    }
     if (home) {
       if (commandId(item).startsWith("ntem.")) return "Ntem";
       const pinned =
@@ -695,6 +894,12 @@ export default function Launcher({
     }
     return "Calculation" in item.kind ? "Calculator" : "";
   };
+  const asksPassword = Boolean(change?.plan.needsPassword && !change.plan.asksQuestions);
+  const passwordLabel = !change
+    ? `Password for ${joining}`
+    : asksPassword
+    ? "Your password"
+    : "Press Enter to go on";
   const searchesClipboard = view === "root" && /^clipboard\b/i.test(query.trim());
 
   return (
@@ -707,11 +912,11 @@ export default function Launcher({
         ) : (
           <Icon name="search" />
         )}
-        {joining !== null ? (
+        {joining !== null || change ? (
           <input
             key="password"
             ref={inputRef}
-            aria-label={`Password for ${joining}`}
+            aria-label={passwordLabel}
             autoComplete="off"
             autoFocus
             onChange={(event) => {
@@ -721,15 +926,15 @@ export default function Launcher({
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                if (!event.repeat) void join();
+                if (!event.repeat) void (change ? makeChange() : join());
               } else if (event.key === "Escape" && !busy) {
                 event.preventDefault();
                 setError("");
                 stopJoining();
               }
             }}
-            placeholder={`Password for ${joining}`}
-            readOnly={busy !== ""}
+            placeholder={passwordLabel}
+            readOnly={busy !== "" || (change !== null && !asksPassword)}
             spellCheck={false}
             type={passwordShown ? "text" : "password"}
             value={password}
@@ -748,6 +953,7 @@ export default function Launcher({
               const text = event.target.value;
               // "file report" typed in the main search goes straight there.
               for (const [name, { typed }] of Object.entries(VIEWS)) {
+                if (["packages", "uninstall", "updates"].includes(name) && !managesPackages) continue;
                 const match = view === "root" && typed.exec(text);
                 if (match) return openView(name as View, match[1]);
               }
@@ -759,6 +965,8 @@ export default function Launcher({
                 ? VIEWS[view].placeholder
                 : (collapsed && error) || "Search apps and commands"
             }
+            // Else a password typed too early would be readable here.
+            readOnly={busy !== ""}
             role="combobox"
             spellCheck={false}
             value={query}
@@ -778,7 +986,8 @@ export default function Launcher({
       </div>
 
       <div className="results" hidden={collapsed} id="results" ref={listRef} role="listbox">
-        {actions && current && (
+        {change && <Change {...change} listed={items} />}
+        {!change && actions && current && (
           <>
             <h2 className="group">{current.title}</h2>
             {actions.map((action, index) => (
@@ -806,7 +1015,7 @@ export default function Launcher({
             ))}
           </>
         )}
-        {(actions ? [] : items).map((item, index) => {
+        {(actions || change ? [] : items).map((item, index) => {
           const { icon, label } = describe(item);
           const title = heading(item, index);
           const isNewGroup = title && (index === 0 || heading(items[index - 1], index - 1) !== title);
@@ -818,7 +1027,11 @@ export default function Launcher({
                 className={"Calculation" in item.kind ? "calculation" : "result"}
                 id={`result-${index}`}
                 onClick={() => {
-                  if (index === selected) choose(item);
+                  const name = view === "updates" && tickName(item);
+                  if (name) {
+                    select(index);
+                    tick(name);
+                  } else if (index === selected) choose(item);
                   else {
                     select(index);
                     if (!questionFor(item)) void activate(item);
@@ -833,7 +1046,15 @@ export default function Launcher({
                   <Calculation {...item.kind.Calculation} answer={item.title} note={item.subtitle} />
                 ) : (
                   <>
-                    <ResultIcon fallback={icon} item={item} />
+                    {tickName(item) ? (
+                      <span
+                        aria-label={ticked.includes(tickName(item)) ? "Ticked" : "Not ticked"}
+                        className={ticked.includes(tickName(item)) ? "tick on" : "tick"}
+                        role="img"
+                      />
+                    ) : (
+                      <ResultIcon fallback={icon} item={item} />
+                    )}
                     <span className="result-title">{item.title}</span>
                     <span className="result-subtitle">{item.subtitle}</span>
                     <span className="result-label">{label}</span>
@@ -844,7 +1065,7 @@ export default function Launcher({
           );
         })}
 
-        {!actions && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
+        {!actions && !change && !findsUpdates && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
           <div className="tips">
             <h2 className="group">Try typing</h2>
             {[
@@ -861,7 +1082,7 @@ export default function Launcher({
           </div>
         )}
 
-        {found && !home && !error && items.length === 0 && reading !== "busy" && (
+        {found && !findsUpdates && !home && !error && items.length === 0 && reading !== "busy" && (
           <p className="empty">
             {searchesClipboard
               ? "Nothing copied yet that matches."
@@ -881,14 +1102,16 @@ export default function Launcher({
                 : questionFor(current))) ||
             busy ||
             (scanning && "Looking for networks…") ||
+            (!change && progress?.message) ||
+            (findsUpdates && !error && "Looking for updates…") ||
             (reading === "busy" && "Looking inside files…") ||
             (reading === "partial" && "Not every file was read. Type more to narrow it down.") ||
             ""}
         </span>
-        {joining !== null ? (
+        {joining !== null || change ? (
           !busy && (
             <>
-              <button
+              {(!change || asksPassword) && <button
                 className="hint"
                 onClick={() => {
                   setPasswordShown(!passwordShown);
@@ -897,9 +1120,9 @@ export default function Launcher({
                 type="button"
               >
                 {passwordShown ? "Hide password" : "Show password"}
-              </button>
+              </button>}
               <span className="hint">
-                Join <kbd>Enter</kbd>
+                {change ? describe(change.item).action : "Join"} <kbd>Enter</kbd>
               </span>
             </>
           )
@@ -911,8 +1134,17 @@ export default function Launcher({
           current &&
           !confirming && (
             <>
+              {view === "updates" && tickName(current) && (
+                <span className="hint">
+                  {ticked.includes(tickName(current)) ? "Untick" : "Tick"} <kbd>Space</kbd>
+                </span>
+              )}
               <span className="hint">
-                {pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
+                {view === "updates"
+                  ? ticked.length > 0
+                    ? "Update ticked"
+                    : "Update all"
+                  : pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
               </span>
               {moreActions(current).length > 0 && (
                 <button className="hint" onClick={openActions} type="button">
