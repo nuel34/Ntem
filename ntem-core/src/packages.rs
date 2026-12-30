@@ -213,18 +213,18 @@ impl Catalogue {
         Manager::here().is_some_and(|manager| self.changed == last_changes(manager))
     }
 
-    /// What matches `query`, or everything that was installed by choice.
-    /// `installed` leaves out what there is to install.
+    /// What matches `query`. With `installed` only what can be removed, which
+    /// starts as everything that was installed by choice. Otherwise it starts
+    /// with Omarchy's installers.
     pub fn search(&self, query: &str, installed: bool, limit: usize) -> Vec<ResultItem> {
         let query = query.trim().to_lowercase();
+        if query.is_empty() && !installed {
+            return self.installers.iter().map(Installer::item).collect();
+        }
         if query.is_empty() {
             let mut chosen: Vec<_> = self.packages.iter().filter(|p| p.chosen).collect();
             chosen.sort_by_key(|package| package.name.as_str());
-            return (!installed)
-                .then(update_item)
-                .into_iter()
-                .chain(chosen.into_iter().map(Package::item))
-                .collect();
+            return chosen.into_iter().map(Package::item).collect();
         }
         let installers = self.installers.iter().filter(|_| !installed).filter_map(|installer| {
             let rank = rank(&installer.title.to_lowercase(), &installer.about, &query)?;
@@ -265,14 +265,6 @@ impl Catalogue {
             .map(|package| package.name.as_str())
             .collect();
         read_aur(&answer.stdout, &words, &installed, limit)
-    }
-}
-
-fn update_item() -> ResultItem {
-    ResultItem {
-        title: "Updates".to_string(),
-        subtitle: Some("See which software has a newer version".to_string()),
-        kind: ResultKind::Command { id: "ntem.updates".to_string() },
     }
 }
 
@@ -566,8 +558,17 @@ fn shell_line(
         (UpdateSome, Pacman) => {
             let (system, aur): (Vec<_>, Vec<_>) =
                 name.split(' ').partition(|word| *word == updates::SYSTEM);
+            let (single, aur): (Vec<_>, Vec<_>) =
+                aur.into_iter().partition(|word| word.starts_with(updates::OF_SYSTEM));
+            let single: Vec<_> =
+                single.iter().map(|word| word.trim_start_matches(updates::OF_SYSTEM)).collect();
+            if single.iter().any(|word| !is_safe(word)) {
+                return Err("That is not a package name".to_string());
+            }
             let system = match system.is_empty() {
-                true => None,
+                true if single.is_empty() => None,
+                // The lists have to be new, or there is no new version in them.
+                true => Some(format!("sudo pacman -Sy --needed --noconfirm -- {}", single.join(" "))),
                 // It does the AUR as well.
                 false if omarchy => return Ok("omarchy-update -y".to_string()),
                 false => Some("sudo pacman -Syu --noconfirm".to_string()),
@@ -858,10 +859,7 @@ local/firefox 160.0-1
 
     #[test]
     fn lists_what_was_installed_by_choice() {
-        let names: Vec<_> = found(" ").into_iter().map(|(name, ..)| name).collect();
-        assert_eq!(names, ["foot", "my-aur-app"]);
-        let first = catalogue().search("", false, 10).remove(0);
-        assert!(matches!(first.kind, ResultKind::Command { id } if id == "ntem.updates"));
+        assert_eq!(found(" ")[0].1, PackageTask::InstallOmarchy);
         let removable: Vec<_> = search("", true).into_iter().map(|(name, ..)| name).collect();
         assert_eq!(removable, ["foot", "my-aur-app"]);
         assert_eq!(search("firefox", true).len(), 1, "not what could be installed");
@@ -913,13 +911,19 @@ local/firefox 160.0-1
         assert!(plain(Manager::Pacman, InstallAur, "zed-git").is_err());
         assert!(plain(Manager::Apt, Install, "g++").unwrap().ends_with("force-confold install -- g++"));
         assert_eq!(plain(Manager::Dnf, Remove, "foot").unwrap(), "sudo dnf remove -y -- foot");
-        assert_eq!(line(UpdateSome, "@system zed-git").unwrap(), "omarchy-update -y");
+        assert_eq!(line(UpdateSome, "@@system zed-git").unwrap(), "omarchy-update -y");
         assert_eq!(line(UpdateSome, "a b").unwrap(), "yay -S --aur --noconfirm -- a b");
         assert_eq!(
-            shell_line(Manager::Pacman, UpdateSome, "a @system", Some("paru"), false).unwrap(),
+            shell_line(Manager::Pacman, UpdateSome, "a @@system", Some("paru"), false).unwrap(),
             "sudo pacman -Syu --noconfirm && paru -S --aur --noconfirm -- a"
         );
         assert!(plain(Manager::Pacman, UpdateSome, "a").is_err());
+        assert_eq!(
+            line(UpdateSome, "@foot b @glibc").unwrap(),
+            "sudo pacman -Sy --needed --noconfirm -- foot glibc && yay -S --aur --noconfirm -- b"
+        );
+        assert!(line(UpdateSome, "@").is_err());
+        assert!(line(UpdateSome, "@-Rdd").is_err());
         assert!(plain(Manager::Dnf, UpdateSome, "a b").unwrap().ends_with("--refresh -- a b"));
         assert!(plain(Manager::Apt, UpdateSome, "a; b").is_err());
         assert!(plain(Manager::Apt, UpdateSome, "a -b").is_err());
