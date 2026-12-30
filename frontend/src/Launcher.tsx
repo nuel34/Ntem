@@ -101,7 +101,10 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
-/** What ticking an update stands for: all of Arch's system packages share one. */
+/** Stands for all packages of the system on Arch. Single ones start with one "@". */
+const SYSTEM = "@@system";
+
+/** What ticking an update stands for. */
 function tickName(item: ResultItem) {
   if (!("Package" in item.kind)) return "";
   return item.kind.Package.task === "updateSome" ? item.kind.Package.name : "";
@@ -113,7 +116,11 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
   const { task, name } = item.kind.Package;
   const waits = (source: string) =>
     listed.some(({ kind }) => "Package" in kind && kind.Package.source === source);
-  const skipsSystem = task === "updateSome" && !name.split(" ").includes("@system") && waits("System");
+  const names = task === "updateSome" ? name.split(" ") : [];
+  const takesSystem = names.includes(SYSTEM);
+  const takesPart = !takesSystem && names.some((one) => one.startsWith("@"));
+  const takesAur = names.some((one) => !one.startsWith("@")) && waits("AUR");
+  const skipsSystem = !takesSystem && !takesPart && takesAur && waits("System");
   const others = plan.alsoRemoved;
   const notes = [
     task === "installAur" &&
@@ -122,11 +129,13 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
       `This also removes ${others.slice(0, 12).join(", ")}${
         others.length > 12 ? ` and ${others.length - 12} more` : ""
       }.`,
+    takesPart &&
+      "On Arch, updating only part of the system can stop apps from working. If that happens, update the rest as well.",
     skipsSystem &&
       "The system has updates too. If one of these stops working, update the system as well.",
     plan.withAur && waits("AUR") && "Omarchy updates your AUR packages along with the system.",
     plan.download && `Downloads ${(plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
-    (skipsSystem || (task === "update" && waits("AUR")) || (plan.withAur && waits("AUR"))) &&
+    ((!takesSystem && takesAur) || (task === "update" && waits("AUR")) || (plan.withAur && waits("AUR"))) &&
       "The size of AUR packages can't be told beforehand.",
     plan.asksQuestions
       ? "This one asks questions, so it opens in a terminal."
@@ -356,6 +365,11 @@ export default function Launcher({
   const items = findsUpdates ? [] : found?.items ?? [];
   // The updates chosen one by one.
   const [ticked, setTicked] = useState<string[]>([]);
+  // All packages of the system, also while a search shows only some of them.
+  const systemNames = useRef<string[]>([]);
+  if (found?.view === "updates" && !found.query.trim()) {
+    systemNames.current = found.items.map(tickName).filter((one) => one[0] === "@" && one !== SYSTEM);
+  }
   const current = items[selected];
   // For lists that refresh by themselves, to stay on the same item.
   const latest = useRef({ found, current });
@@ -768,9 +782,25 @@ export default function Launcher({
 
   /** Ticks an update, or takes the tick away. */
   function tick(name: string) {
-    setTicked((names) =>
-      names.includes(name) ? names.filter((other) => other !== name) : [...names, name],
-    );
+    const ofSystem = (one: string) => one.startsWith("@") && one !== SYSTEM;
+    const others = ticked.filter((one) => !one.startsWith("@"));
+    if (name === SYSTEM) {
+      return setTicked(ticked.includes(SYSTEM) ? others : [...others, SYSTEM]);
+    }
+    if (!ofSystem(name)) {
+      return setTicked(
+        ticked.includes(name) ? ticked.filter((one) => one !== name) : [...ticked, name],
+      );
+    }
+    // "System" is ticked exactly when all of its packages are.
+    const all = systemNames.current;
+    const before = ticked.includes(SYSTEM) ? all : ticked.filter(ofSystem);
+    const now = before.includes(name) ? before.filter((one) => one !== name) : [...before, name];
+    setTicked([...others, ...(all.every((one) => now.includes(one)) ? [SYSTEM] : now)]);
+  }
+
+  function isTicked(name: string) {
+    return ticked.includes(name) || (name.startsWith("@") && ticked.includes(SYSTEM));
   }
 
   /** Installing and uninstalling each have a list of their own. */
@@ -783,7 +813,7 @@ export default function Launcher({
     const some = ticked.length > 0;
     const title = !some
       ? "everything"
-      : ticked.map((name) => (name === "@system" ? "the system" : name)).join(", ");
+      : ticked.map((name) => (name === SYSTEM ? "the system" : name.replace("@", ""))).join(", ");
     void planChange({
       title,
       subtitle: null,
@@ -859,9 +889,6 @@ export default function Launcher({
       event.preventDefault();
       const name = current && tickName(current);
       if (name && !event.repeat) tick(name);
-      else if (selected > 0) {
-        setError("The packages of the system are updated together. Tick “System” for all of them.");
-      }
     } else if (event.key === "ArrowDown") move(1);
     else if (event.key === "ArrowUp") move(-1);
     else if (event.key === "Enter") {
@@ -898,7 +925,7 @@ export default function Launcher({
     if (found?.view === "updates") {
       if (!("Package" in item.kind)) return "";
       const { source } = item.kind.Package;
-      return source === "System" ? "System, updated together" : source;
+      return source;
     }
     if (home) {
       if (commandId(item).startsWith("ntem.")) return "Ntem";
@@ -1045,8 +1072,7 @@ export default function Launcher({
                   if (name) {
                     select(index);
                     tick(name);
-                  } else if (view === "updates" && index > 0) select(index);
-                  else if (index === selected) choose(item);
+                  } else if (index === selected) choose(item);
                   else {
                     select(index);
                     if (!questionFor(item)) void activate(item);
@@ -1063,8 +1089,8 @@ export default function Launcher({
                   <>
                     {tickName(item) ? (
                       <span
-                        aria-label={ticked.includes(tickName(item)) ? "Ticked" : "Not ticked"}
-                        className={ticked.includes(tickName(item)) ? "tick on" : "tick"}
+                        aria-label={isTicked(tickName(item)) ? "Ticked" : "Not ticked"}
+                        className={isTicked(tickName(item)) ? "tick on" : "tick"}
                         role="img"
                       />
                     ) : (
@@ -1151,7 +1177,7 @@ export default function Launcher({
             <>
               {view === "updates" && tickName(current) && (
                 <span className="hint">
-                  {ticked.includes(tickName(current)) ? "Untick" : "Tick"} <kbd>Space</kbd>
+                  {isTicked(tickName(current)) ? "Untick" : "Tick"} <kbd>Space</kbd>
                 </span>
               )}
               {!isInstalledAlready(current) && <span className="hint">

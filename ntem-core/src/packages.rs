@@ -558,8 +558,17 @@ fn shell_line(
         (UpdateSome, Pacman) => {
             let (system, aur): (Vec<_>, Vec<_>) =
                 name.split(' ').partition(|word| *word == updates::SYSTEM);
+            let (single, aur): (Vec<_>, Vec<_>) =
+                aur.into_iter().partition(|word| word.starts_with(updates::OF_SYSTEM));
+            let single: Vec<_> =
+                single.iter().map(|word| word.trim_start_matches(updates::OF_SYSTEM)).collect();
+            if single.iter().any(|word| !is_safe(word)) {
+                return Err("That is not a package name".to_string());
+            }
             let system = match system.is_empty() {
-                true => None,
+                true if single.is_empty() => None,
+                // The lists have to be new, or there is no new version in them.
+                true => Some(format!("sudo pacman -Sy --needed --noconfirm -- {}", single.join(" "))),
                 // It does the AUR as well.
                 false if omarchy => return Ok("omarchy-update -y".to_string()),
                 false => Some("sudo pacman -Syu --noconfirm".to_string()),
@@ -902,13 +911,19 @@ local/firefox 160.0-1
         assert!(plain(Manager::Pacman, InstallAur, "zed-git").is_err());
         assert!(plain(Manager::Apt, Install, "g++").unwrap().ends_with("force-confold install -- g++"));
         assert_eq!(plain(Manager::Dnf, Remove, "foot").unwrap(), "sudo dnf remove -y -- foot");
-        assert_eq!(line(UpdateSome, "@system zed-git").unwrap(), "omarchy-update -y");
+        assert_eq!(line(UpdateSome, "@@system zed-git").unwrap(), "omarchy-update -y");
         assert_eq!(line(UpdateSome, "a b").unwrap(), "yay -S --aur --noconfirm -- a b");
         assert_eq!(
-            shell_line(Manager::Pacman, UpdateSome, "a @system", Some("paru"), false).unwrap(),
+            shell_line(Manager::Pacman, UpdateSome, "a @@system", Some("paru"), false).unwrap(),
             "sudo pacman -Syu --noconfirm && paru -S --aur --noconfirm -- a"
         );
         assert!(plain(Manager::Pacman, UpdateSome, "a").is_err());
+        assert_eq!(
+            line(UpdateSome, "@foot b @glibc").unwrap(),
+            "sudo pacman -Sy --needed --noconfirm -- foot glibc && yay -S --aur --noconfirm -- b"
+        );
+        assert!(line(UpdateSome, "@").is_err());
+        assert!(line(UpdateSome, "@-Rdd").is_err());
         assert!(plain(Manager::Dnf, UpdateSome, "a b").unwrap().ends_with("--refresh -- a b"));
         assert!(plain(Manager::Apt, UpdateSome, "a; b").is_err());
         assert!(plain(Manager::Apt, UpdateSome, "a -b").is_err());
