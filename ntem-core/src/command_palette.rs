@@ -16,6 +16,7 @@ pub fn builtin_commands() -> Vec<ResultItem> {
         ("ntem.bluetooth", "Bluetooth", "Connect or disconnect a device"),
         ("ntem.clipboard", "Clipboard history", "Find something you copied"),
         ("ntem.snippets", "Snippets", "Use saved text"),
+        ("ntem.about", "About this system", "Computer, processor, memory, storage and versions"),
         ("ntem.settings", "Ntem settings", "Shortcut, theme, clipboard and snippets"),
         ("ntem.quit", "Quit Ntem", "Clipboard history and the shortcut stop too"),
         ("system.lock", "Lock screen", "Lock this session"),
@@ -37,6 +38,7 @@ pub fn command_keywords(id: &str) -> &'static [&'static str] {
     match id {
         "ntem.settings" => &["preferences", "options"],
         "ntem.quit" => &["exit", "close"],
+        "ntem.about" => &["about system", "computer", "hardware", "specs", "info", "version", "storage"],
         "ntem.files" => &["file", "documents", "folders"],
         "ntem.packages" => &["apps", "software", "store", "add"],
         "ntem.uninstall" => &["apps", "software", "remove", "delete"],

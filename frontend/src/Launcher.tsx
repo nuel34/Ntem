@@ -15,6 +15,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.updates": "update",
   "ntem.aur": "package",
   "ntem.windows": "windows",
+  "ntem.about": "info",
   "ntem.emoji": "smile",
   "ntem.clipboard": "clipboard",
   "ntem.snippets": "snippet",
@@ -69,6 +70,7 @@ function describe({ kind }: ResultItem): Description {
       ? { icon: "package", label: "Installed", action: "Uninstall" }
       : { icon: "package", label: source, action: "Install" };
   }
+  if ("Detail" in kind) return { icon: "info", label: "", action: "Copy" };
   if ("Emoji" in kind) return { icon: "smile", label: "Emoji", action: "Copy" };
   if ("Calculation" in kind) {
     return { icon: "calculator", label: "Result", action: "Copy result" };
@@ -150,13 +152,13 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
   );
 }
 
-type View = "root" | "files" | "packages" | "uninstall" | "updates" | "windows" | "emoji" | "wifi" | "bluetooth";
+type View = "root" | "files" | "packages" | "uninstall" | "updates" | "windows" | "emoji" | "wifi" | "bluetooth" | "about";
 
 const VIEWS: Record<
   Exclude<View, "root">,
   {
     /** What opens it when typed in the main search. */
-    typed: RegExp;
+    typed?: RegExp;
     placeholder: string;
     empty: string;
     search: (query: string) => Promise<ResultItem[]>;
@@ -209,6 +211,11 @@ const VIEWS: Record<
     placeholder: "Search paired Bluetooth devices",
     empty: "",
     search: api.searchBluetooth,
+  },
+  about: {
+    placeholder: "Search details of this system",
+    empty: "",
+    search: api.searchAbout,
   },
 };
 
@@ -646,6 +653,7 @@ export default function Launcher({
       }
       if (id.startsWith("ntem.aur:")) return searchAur(id.slice("ntem.aur:".length));
       if (id === "ntem.windows") return openView("windows", "");
+      if (id === "ntem.about") return openView("about", "");
       if (id === "ntem.emoji") return openView("emoji", "");
       if (id.startsWith("ntem.files:")) return openView("files", id.slice("ntem.files:".length));
       if (id === "ntem.files-on") {
@@ -995,7 +1003,7 @@ export default function Launcher({
               // "file report" typed in the main search goes straight there.
               for (const [name, { typed }] of Object.entries(VIEWS)) {
                 if (["packages", "uninstall", "updates"].includes(name) && !managesPackages) continue;
-                const match = view === "root" && typed.exec(text);
+                const match = view === "root" && typed?.exec(text);
                 if (match) return openView(name as View, match[1]);
               }
               changeQuery(text);

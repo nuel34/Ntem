@@ -532,6 +532,11 @@ fn search_emoji(query: String, usage: State<'_, UsageStore>) -> Vec<ResultItem> 
 }
 
 #[tauri::command(async)]
+fn search_about(query: String) -> Vec<ResultItem> {
+    ntem_core::about::search(&query)
+}
+
+#[tauri::command(async)]
 fn search_windows(
     query: String,
     index: State<'_, LauncherIndex>,
@@ -1067,7 +1072,7 @@ async fn open_result(
         ResultKind::Wifi { .. } | ResultKind::Bluetooth { .. } | ResultKind::Switch { .. } => {
             Err("Connections have commands of their own".to_string())
         }
-        ResultKind::Emoji { text } => copy_text(text).await,
+        ResultKind::Emoji { text } | ResultKind::Detail { text } => copy_text(text).await,
         ResultKind::Package { .. } => Err("Software changes go through a password".to_string()),
         ResultKind::Window { id, .. } => {
             // Ntem holds on to the keyboard while it shows, so it has to go first.
@@ -1432,6 +1437,7 @@ fn main() {
             search_results,
             search_files,
             search_emoji,
+            search_about,
             can_manage_packages,
             search_packages,
             search_aur,
