@@ -1,5 +1,5 @@
 //! Finds, installs and removes software with the system's own package manager:
-//! pacman, apt or dnf. On Arch it also knows the AUR, and on Omarchy its
+//! pacman, apt, dnf, zypper, apk or xbps. On Arch it also knows the AUR, and on Omarchy its
 //! installers. Searching uses the lists already on the computer.
 //!
 //! This works out what to run. As nobody is there to answer questions, it also
@@ -25,14 +25,19 @@ pub(crate) enum Manager {
     Pacman,
     Apt,
     Dnf,
+    /// `rolling` as in Tumbleweed, where the packages belong together.
+    Zypper { rolling: bool },
+    Apk,
+    Xbps,
 }
 
 impl Manager {
     pub(crate) fn here() -> Option<Self> {
         static HERE: OnceLock<Option<Manager>> = OnceLock::new();
         *HERE.get_or_init(|| {
-            // There, dnf cannot change the running system.
-            if Path::new("/run/ostree-booted").exists() {
+            // There, nothing can change the running system.
+            let fixed = ["/run/ostree-booted", "/usr/sbin/transactional-update"];
+            if fixed.iter().any(|path| Path::new(path).exists()) {
                 return None;
             }
             let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
@@ -49,6 +54,10 @@ impl Manager {
             "arch" => Some(Self::Pacman),
             "debian" | "ubuntu" => Some(Self::Apt),
             "fedora" | "rhel" | "centos" => Some(Self::Dnf),
+            "opensuse-tumbleweed" | "opensuse-slowroll" => Some(Self::Zypper { rolling: true }),
+            "opensuse" | "suse" | "opensuse-leap" => Some(Self::Zypper { rolling: false }),
+            "alpine" => Some(Self::Apk),
+            "void" => Some(Self::Xbps),
             _ => None,
         })
     }
@@ -58,6 +67,9 @@ impl Manager {
             Self::Pacman => &["pacman"],
             Self::Apt => &["apt", "apt-cache", "apt-mark", "dpkg-query"],
             Self::Dnf => &["dnf", "rpm"],
+            Self::Zypper { .. } => &["zypper", "rpm"],
+            Self::Apk => &["apk"],
+            Self::Xbps => &["xbps-query", "xbps-install", "xbps-remove"],
         }
     }
 
@@ -67,6 +79,9 @@ impl Manager {
             Self::Pacman => &["/var/lib/pacman/local", "/var/lib/pacman/sync"],
             Self::Apt => &["/var/lib/dpkg/status", "/var/lib/apt/lists"],
             Self::Dnf => &["/usr/lib/sysimage/rpm", "/var/lib/rpm", DNF_CACHE],
+            Self::Zypper { .. } => &["/usr/lib/sysimage/rpm", "/var/lib/rpm", ZYPPER_LISTS],
+            Self::Apk => &["/lib/apk/db", "/usr/lib/apk/db", APK_LISTS],
+            Self::Xbps => &["/var/db/xbps"],
         };
         let mut traces: Vec<_> = folders.iter().map(PathBuf::from).collect();
         // The first of these holds a folder for every package.
@@ -106,6 +121,50 @@ impl Manager {
                     &output("dnf", &chosen)?,
                 )
             }
+            Self::Zypper { .. } => {
+                let search = ["--no-refresh", "-q", "-x", "search", "-t", "package"];
+                let offered = output("zypper", &search)?;
+                let offered = read_zypper(&offered);
+                let installed = output("rpm", &["-qa", "--qf", RPM_FORMAT])?;
+                let installed = read_tabs(&installed, "");
+                // Only what came along with something else is written down.
+                let along = std::fs::read_to_string("/var/lib/zypp/AutoInstalled");
+                let along = along.unwrap_or_default();
+                let along: HashSet<_> = along.lines().collect();
+                let chosen: Vec<_> = installed
+                    .iter()
+                    .map(|listed| listed.name)
+                    .filter(|name| !along.contains(name))
+                    .collect();
+                let chosen = chosen.join("\n");
+                let offered = offered
+                    .iter()
+                    .map(|(name, about)| Listed { name, about, source: system })
+                    .collect();
+                merge(offered, installed, &chosen)
+            }
+            Self::Apk => {
+                let world = std::fs::read_to_string("/etc/apk/world").unwrap_or_default();
+                // "name=1.0" or "name@repository" asks for a certain one.
+                let world: Vec<_> = world
+                    .split_whitespace()
+                    .filter_map(|name| name.split(['=', '<', '>', '~', '@']).next())
+                    .collect();
+                merge(
+                    read_apk(&output("apk", &["search", "-v"])?, system),
+                    read_apk(&output("apk", &["info", "-v"])?, ""),
+                    &world.join("\n"),
+                )
+            }
+            Self::Xbps => {
+                let chosen = output("xbps-query", &["-m"])?;
+                let chosen: Vec<_> = chosen.lines().filter_map(name_in_xbps).collect();
+                merge(
+                    read_xbps(&output("xbps-query", &["-Rs", ""])?, system),
+                    read_xbps(&output("xbps-query", &["-l"])?, ""),
+                    &chosen.join("\n"),
+                )
+            }
         })
     }
 }
@@ -114,6 +173,8 @@ const DPKG_FORMAT: &str = "${db:Status-Abbrev}\t${Package}\t${binary:Summary}\n"
 const RPM_FORMAT: &str = "%{NAME}\t%{SUMMARY}\n";
 const DNF_FORMAT: &str = "%{name}\t%{summary}\n";
 
+pub(crate) const ZYPPER_LISTS: &str = "/var/cache/zypp/raw";
+pub(crate) const APK_LISTS: &str = "/var/cache/apk";
 pub(crate) const DNF_CACHE: &str = "/var/cache/libdnf5";
 pub(crate) const DNF_CACHE_OPTION: &str = "--setopt=cachedir=/var/cache/libdnf5";
 
@@ -381,10 +442,61 @@ fn read_tabs<'a>(list: &'a str, source: &'a str) -> Vec<Listed<'a>> {
         .collect()
 }
 
+/// A value in a line of XML from zypper.
+pub(crate) fn attribute(line: &str, name: &str) -> Option<String> {
+    let value = line.split_once(&format!(" {name}=\""))?.1.split('"').next()?;
+    let plain = [("&quot;", "\""), ("&apos;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")];
+    let mut value = value.to_string();
+    for (written, meant) in plain {
+        value = value.replace(written, meant);
+    }
+    Some(value)
+}
+
+/// Reads `<solvable status="…" name="…" summary="…" …/>`.
+fn read_zypper(list: &str) -> Vec<(String, String)> {
+    list.lines()
+        .filter(|line| line.starts_with("<solvable "))
+        .filter_map(|line| Some((attribute(line, "name")?, attribute(line, "summary")?)))
+        .collect()
+}
+
+/// Takes the version off "gtk+3.0-3.24.1-r0".
+pub(crate) fn name_in_apk(package: &str) -> Option<&str> {
+    package.rsplitn(3, '-').nth(2)
+}
+
+/// Takes the version off "ncurses-libs-6.6_1".
+pub(crate) fn name_in_xbps(package: &str) -> Option<&str> {
+    Some(package.trim().rsplit_once('-')?.0)
+}
+
+/// Reads "name-1.0-r0 - description", or the first part alone.
+fn read_apk<'a>(list: &'a str, source: &'a str) -> Vec<Listed<'a>> {
+    list.lines()
+        .filter_map(|line| {
+            let (package, about) = line.split_once(" - ").unwrap_or((line, ""));
+            Some(Listed { name: name_in_apk(package)?, about, source })
+        })
+        .collect()
+}
+
+/// Reads "[*] name-1.0_1   description", or with "ii" for what is installed.
+fn read_xbps<'a>(list: &'a str, source: &'a str) -> Vec<Listed<'a>> {
+    list.lines()
+        .filter_map(|line| {
+            let (package, about) = line.split_once(' ')?.1.trim_start().split_once(' ')?;
+            Some(Listed { name: name_in_xbps(package)?, about: about.trim(), source })
+        })
+        .collect()
+}
+
 fn merge(offered: Vec<Listed>, installed: Vec<Listed>, chosen: &str) -> Vec<Package> {
     let chosen: HashSet<_> = chosen.lines().collect();
     let mut installed: HashMap<_, _> =
         installed.into_iter().map(|listed| (listed.name, listed)).collect();
+    // How rpm lists the keys of repositories.
+    installed.remove("gpg-pubkey");
     let mut seen = HashSet::new();
     let mut packages = Vec::new();
     let mut add = |listed: Listed, installed| {
@@ -538,7 +650,7 @@ fn shell_line(
     helper: Option<&str>,
     omarchy: bool,
 ) -> Result<String, String> {
-    use Manager::{Apt, Dnf, Pacman};
+    use Manager::{Apk, Apt, Dnf, Pacman, Xbps, Zypper};
     use PackageTask::{Install, InstallAur, InstallOmarchy, Remove, Update, UpdateSome};
     // Waits for other updates to finish, and keeps settings that were changed.
     const APT: &str = "sudo env DEBIAN_FRONTEND=noninteractive apt-get -y \
@@ -547,6 +659,9 @@ fn shell_line(
     if task != Update && !is_safe(name) || !many && name.contains(' ') {
         return Err("That is not a package name".to_string());
     }
+    // From 100 to 103 it worked, but something has to be started again.
+    let zypper =
+        |rest: &str| format!("sudo zypper -n {rest}; case $? in 0|10[0-3]) ;; *) false ;; esac");
     Ok(match (task, manager) {
         (Update, _) if omarchy => "omarchy-update -y".to_string(),
         (Update, Pacman) => match helper {
@@ -555,6 +670,11 @@ fn shell_line(
         },
         (Update, Apt) => format!("sudo apt-get update && {APT} upgrade"),
         (Update, Dnf) => "sudo dnf upgrade -y --refresh".to_string(),
+        (Update, Zypper { rolling: true }) => zypper("dist-upgrade"),
+        (Update, Zypper { rolling: false }) => zypper("update"),
+        (Update, Apk) => "sudo apk upgrade -U".to_string(),
+        // It refuses to update anything before itself.
+        (Update, Xbps) => "sudo xbps-install -Suy xbps && sudo xbps-install -uy".to_string(),
         (UpdateSome, Pacman) => {
             let (system, aur): (Vec<_>, Vec<_>) =
                 name.split(' ').partition(|word| *word == updates::SYSTEM);
@@ -586,12 +706,35 @@ fn shell_line(
             format!("sudo apt-get update && {APT} install --only-upgrade -- {name}")
         }
         (UpdateSome, Dnf) => format!("sudo dnf upgrade -y --refresh -- {name}"),
+        (UpdateSome, Zypper { rolling }) => {
+            if rolling && name.split(' ').any(|word| word == updates::SYSTEM) {
+                return Ok(zypper("dist-upgrade"));
+            }
+            let names: Vec<_> = name
+                .split(' ')
+                .map(|word| word.strip_prefix(updates::OF_SYSTEM).unwrap_or(word))
+                .collect();
+            if !names.iter().all(|name| is_safe(name)) {
+                return Err("That is not a package name".to_string());
+            }
+            zypper(&format!("update -- {}", names.join(" ")))
+        }
+        (UpdateSome, Apk) => format!("sudo apk upgrade -U -- {name}"),
+        (UpdateSome, Xbps) => {
+            format!("sudo xbps-install -Suy xbps && sudo xbps-install -uy -- {name}")
+        }
         (Install, Pacman) => format!("sudo pacman -S --needed --noconfirm -- {name}"),
         (Install, Apt) => format!("{APT} install -- {name}"),
         (Install, Dnf) => format!("sudo dnf install -y -- {name}"),
+        (Install, Zypper { .. }) => zypper(&format!("install -- {name}")),
+        (Install, Apk) => format!("sudo apk add -U -- {name}"),
+        (Install, Xbps) => format!("sudo xbps-install -Sy -- {name}"),
         (Remove, Pacman) => format!("sudo pacman -Rns --noconfirm -- {name}"),
         (Remove, Apt) => format!("{APT} remove -- {name}"),
         (Remove, Dnf) => format!("sudo dnf remove -y -- {name}"),
+        (Remove, Zypper { .. }) => zypper(&format!("remove -- {name}")),
+        (Remove, Apk) => format!("sudo apk del -- {name}"),
+        (Remove, Xbps) => format!("sudo xbps-remove -Ry -- {name}"),
         (InstallAur, _) => {
             let helper = helper.ok_or("Installing from the AUR needs yay or paru")?;
             format!("{helper} -S --needed --noconfirm -- {name}")
@@ -646,6 +789,10 @@ pub fn plan(task: PackageTask, name: &str, known: Option<u64>) -> Result<Plan, S
             let files = output("apt-get", &["install", "-qq", "--print-uris", "--", name]);
             plan.download = Some(download_of_apt(&files.unwrap_or_default()));
         }
+        (PackageTask::Install, Manager::Xbps) => {
+            let files = output("xbps-install", &["-n", "--", name]);
+            plan.download = Some(download_of_xbps(&files.unwrap_or_default()));
+        }
         _ => {}
     }
     plan.with_aur = task == PackageTask::UpdateSome
@@ -653,6 +800,11 @@ pub fn plan(task: PackageTask, name: &str, known: Option<u64>) -> Result<Plan, S
         && terminal::is_installed("omarchy-update");
     plan.download = plan.download.filter(|bytes| *bytes > 0);
     Ok(plan)
+}
+
+/// Adds up lines like "name-1.0_1 install x86_64 https://… 200 100".
+pub(crate) fn download_of_xbps(files: &str) -> u64 {
+    files.lines().filter_map(|line| line.split(' ').nth(5)?.parse::<u64>().ok()).sum()
 }
 
 /// Adds up lines like `'https://…' name.deb 1234 SHA256:…`.
@@ -696,9 +848,27 @@ fn removed_with(manager: Manager, name: &str) -> Result<Vec<String>, String> {
             let removed = text.lines().filter_map(|line| line.strip_prefix("Remv "));
             Ok(removed.filter_map(|line| line.split(' ').next()).map(String::from).collect())
         }
-        // Without rights dnf does not say. rpm names what needs a package, and
+        Manager::Apk => {
+            let (_, text) = ask("apk", &["del", "-s", "--", name])?;
+            let removed = purged_by_apk(&text);
+            // It calls it a success when it leaves the package where it is.
+            if removed.iter().any(|other| other == name) {
+                return Ok(removed);
+            }
+            Err(cannot_remove(name, &needing_in_apk(&text, name)))
+        }
+        Manager::Xbps => {
+            let (works, text) = ask("xbps-remove", &["-Rn", "--", name])?;
+            if works {
+                let removed = text.lines().filter(|line| line.contains(" remove "));
+                let removed = removed.filter_map(|line| name_in_xbps(line.split(' ').next()?));
+                return Ok(removed.map(String::from).collect());
+            }
+            Err(cannot_remove(name, &needing_in_xbps(&text)))
+        }
+        // Without rights dnf and zypper do not say. rpm names what needs a package, and
         // then what needs those.
-        Manager::Dnf => {
+        Manager::Dnf | Manager::Zypper { .. } => {
             let mut removed = vec![name.to_string()];
             loop {
                 let mut arguments = vec!["-e", "--test", "--"];
@@ -725,6 +895,33 @@ fn cannot_remove(name: &str, needing: &[String]) -> String {
             format!("{name} can't be removed: {one} and {} more need it", others.len())
         }
     }
+}
+
+/// Finds "(1/2) Purging name (1.0-r0)".
+fn purged_by_apk(text: &str) -> Vec<String> {
+    let names = text.lines().filter_map(|line| line.split_once(") Purging ")?.1.split(' ').next());
+    names.map(String::from).collect()
+}
+
+/// Finds "  name: other other", which goes on in lines that are set in further.
+fn needing_in_apk(text: &str, name: &str) -> Vec<String> {
+    let start = format!("  {name}: ");
+    let mut lines = text.lines().skip_while(|line| !line.starts_with(&start));
+    let first = lines.next().and_then(|line| line.strip_prefix(&start)).unwrap_or_default();
+    let more = lines.take_while(|line| line.starts_with("     "));
+    std::iter::once(first).chain(more).flat_map(str::split_whitespace).map(String::from).collect()
+}
+
+/// Finds "… breaks installed pkg `other-1.0_1'".
+fn needing_in_xbps(text: &str) -> Vec<String> {
+    let mut names: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split_once("breaks installed pkg `")?.1.split('\'').next())
+        .filter_map(name_in_xbps)
+        .map(String::from)
+        .collect();
+    names.dedup();
+    names
 }
 
 /// Finds " other : Depends: name (>= 1) but it is not going to be installed".
@@ -785,7 +982,18 @@ pub fn owner_of(file: &Path) -> Option<String> {
     let answer = match Manager::here()? {
         Manager::Pacman => output("pacman", &["-Qqo", "--", file]),
         Manager::Apt => output("dpkg-query", &["-S", "--", file]),
-        Manager::Dnf => output("rpm", &["-qf", "--qf", "%{NAME}\n", "--", file]),
+        Manager::Dnf | Manager::Zypper { .. } => output("rpm", &["-qf", "--qf", "%{NAME}\n", "--", file]),
+        // "/the/file is owned by name-1.0-r0"
+        Manager::Apk => {
+            let answer = output("apk", &["info", "-W", file]).ok()?;
+            let owner = answer.lines().find_map(|line| line.split_once(" is owned by "))?.1;
+            return name_in_apk(owner.trim()).map(String::from);
+        }
+        // "name-1.0_1: /the/file (regular file)"
+        Manager::Xbps => {
+            let answer = output("xbps-query", &["-o", file]).ok()?;
+            return name_in_xbps(answer.lines().next()?.split(": ").next()?).map(String::from);
+        }
     };
     // dpkg writes "name:amd64: /the/file".
     let answer = answer.ok()?;
@@ -926,6 +1134,13 @@ local/firefox 160.0-1
         assert!(line(UpdateSome, "@-Rdd").is_err());
         assert!(plain(Manager::Dnf, UpdateSome, "a b").unwrap().ends_with("--refresh -- a b"));
         assert!(plain(Manager::Apt, UpdateSome, "a; b").is_err());
+        let rolling = Manager::Zypper { rolling: true };
+        assert!(plain(rolling, Update, "").unwrap().starts_with("sudo zypper -n dist-upgrade;"));
+        assert!(plain(rolling, UpdateSome, "@@system").unwrap().contains(" dist-upgrade;"));
+        assert!(plain(rolling, UpdateSome, "@a @b").unwrap().contains(" update -- a b;"));
+        assert!(plain(rolling, UpdateSome, "@-a").is_err());
+        assert_eq!(plain(Manager::Apk, Remove, "foot").unwrap(), "sudo apk del -- foot");
+        assert_eq!(plain(Manager::Xbps, Install, "foot").unwrap(), "sudo xbps-install -Sy -- foot");
         assert!(plain(Manager::Apt, UpdateSome, "a -b").is_err());
         for name in ["", "a b", "--root=/", "a;reboot", "$(reboot)", "a\nb", "a'b"] {
             assert!(line(Install, name).is_err(), "{name:?}");
@@ -954,6 +1169,36 @@ local/firefox 160.0-1
         assert_eq!(of("ID=linuxmint\nID_LIKE=\"ubuntu debian\""), Some(Manager::Apt));
         assert_eq!(of("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\""), Some(Manager::Dnf));
         assert_eq!(of("ID=nixos\nVARIANT_ID=arch"), None);
+        let suse = |id: &str| Manager::of_system(&format!("ID=\"opensuse-{id}\"\nID_LIKE=\"suse opensuse\""));
+        assert_eq!(suse("leap"), Some(Manager::Zypper { rolling: false }));
+        assert_eq!(suse("tumbleweed"), Some(Manager::Zypper { rolling: true }));
+        assert_eq!(of("ID=postmarketos\nID_LIKE=\"alpine\""), Some(Manager::Apk));
+        assert_eq!(of("ID=\"void\""), Some(Manager::Xbps));
+    }
+
+    #[test]
+    fn reads_the_lists_of_zypper_apk_and_xbps() {
+        let zypper = "<solvable-list>\n<solvable status=\"installed\" name=\"2048-cli\" summary=\"The &quot;2048&quot; &amp;lt; game\" kind=\"package\"/>\n";
+        let expected = ("2048-cli".to_string(), "The \"2048\" &lt; game".to_string());
+        assert_eq!(read_zypper(zypper), [expected]);
+        let apk = read_apk("gtk+3.0-3.24.1-r0 - Toolkit - version 3\nmusl-1.2-r7\n", "Alpine");
+        assert_eq!((apk[0].name, apk[0].about), ("gtk+3.0", "Toolkit - version 3"));
+        assert_eq!((apk[1].name, apk[1].about), ("musl", ""));
+        let xbps = read_xbps("[*] ncurses-libs-6.6_1   Libraries\nii bzip2-1.0.8_2  A compressor\n", "");
+        assert_eq!((xbps[0].name, xbps[0].about), ("ncurses-libs", "Libraries"));
+        assert_eq!(xbps[1].name, "bzip2");
+    }
+
+    #[test]
+    fn sees_what_apk_and_xbps_would_remove() {
+        let kept = "World updated, but the following packages are not removed due to:\n  musl: build-base apk-tools\n        busybox\n\nOK: 279 MiB in 48 packages\n";
+        assert!(purged_by_apk(kept).is_empty());
+        assert_eq!(needing_in_apk(kept, "musl"), ["build-base", "apk-tools", "busybox"]);
+        assert_eq!(purged_by_apk("(1/2) Purging a (1-r0)\n(2/2) Purging b (2-r0)\n"), ["a", "b"]);
+        let breaks = "ncurses-libs-6.6_1 in transaction breaks installed pkg `libedit-2026.3.1_1'\n";
+        assert_eq!(needing_in_xbps(breaks), ["libedit"]);
+        let files = "a-1_1 install x86_64 https://x 100 40\nb-1_1 update x86_64 https://x 10 2\n";
+        assert_eq!(download_of_xbps(files), 42);
     }
 
     #[test]
@@ -1003,15 +1248,61 @@ local/firefox 160.0-1
         let (task, source) = first(&other.name).unwrap();
         assert_eq!(task, PackageTask::Install);
         assert!(!source.is_empty());
-        assert_eq!(owner_of(Path::new("/usr/bin/bash")).as_deref(), Some("bash"));
+        let owners = ["/usr/bin/bash", "/bin/bash"].map(|path| owner_of(Path::new(path)));
+        assert!(owners.contains(&Some("bash".to_string())), "{owners:?}");
         assert_eq!(owner_of(Path::new("/nonexistent")), None);
         // Much needs these, so they can't go alone. apt sees bash as a given.
-        let needed = if Manager::here() == Some(Manager::Apt) { "dpkg-dev" } else { "bash" };
+        let needed = match Manager::here().unwrap() {
+            Manager::Apt => "dpkg-dev",
+            Manager::Apk => "musl",
+            Manager::Xbps => "ncurses-libs",
+            _ => "bash",
+        };
         let removal = plan(PackageTask::Remove, needed, None);
         println!("removing {needed}: {removal:?}");
         assert!(removal.map_or_else(|error| error.contains("need"), |plan| !plan.also_removed.is_empty()));
         let install = plan(PackageTask::Install, "figlet", None).unwrap();
         println!("installing figlet: {install:?}");
-        assert!(install.download.is_some() || Manager::here() == Some(Manager::Dnf));
+        let tells = matches!(Manager::here(), Some(Manager::Pacman | Manager::Apt | Manager::Xbps));
+        assert_eq!(install.download.is_some(), tells);
+    }
+
+    /// Really installs, updates and removes something, so only for a container.
+    #[test]
+    #[ignore = "changes the system it runs on"]
+    fn changes_the_packages_of_this_container() {
+        assert_eq!(std::env::var("NTEM_MAY_CHANGE_PACKAGES").as_deref(), Ok("yes"));
+        let run = |task, name: &str| {
+            let line = command_line(task, name).unwrap();
+            println!("$ {line}");
+            let status = Command::new("sh").args(["-c", &line]).stdin(Stdio::null()).status();
+            assert!(status.unwrap().success(), "{line}");
+        };
+        let figlet = Path::new("/usr/bin/figlet");
+        assert!(!figlet.exists());
+        run(PackageTask::Install, "figlet");
+        assert!(figlet.exists());
+        assert_eq!(owner_of(figlet).as_deref(), Some("figlet"));
+        plan(PackageTask::Remove, "figlet", None).unwrap();
+        run(PackageTask::Remove, "figlet");
+        assert!(!figlet.exists());
+
+        let waiting = || -> Vec<String> {
+            let items = updates::Updates::read().unwrap().search("").into_iter();
+            let names = items.filter_map(|item| match item.kind {
+                ResultKind::Package { name, task: PackageTask::UpdateSome, .. } => Some(name),
+                _ => None,
+            });
+            names.filter(|name| name != updates::SYSTEM).collect()
+        };
+        let before = waiting();
+        println!("updates waiting: {before:?}");
+        // Each system has another way to say which is which, so the last will do.
+        if let Some(name) = before.last() {
+            run(PackageTask::UpdateSome, name);
+            let after = waiting();
+            assert!(!after.contains(name), "{name} is still waiting");
+            println!("updated {name}: {} waited, now {}", before.len(), after.len());
+        }
     }
 }

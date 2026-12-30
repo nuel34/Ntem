@@ -1,0 +1,65 @@
+# Installs, updates and removes software with every package manager Ntem knows.
+name: Package managers
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ntem-core/src/packages.rs
+      - ntem-core/src/updates.rs
+      - packaging/check-packages.sh
+      - .github/workflows/package-managers.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-managers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the test program for any system
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo test -p ntem-core --lib --no-run --locked --target x86_64-unknown-linux-musl
+          mkdir dist
+          cp "$(find target/x86_64-unknown-linux-musl/debug/deps -name 'ntem_core-*' -type f -perm -u+x)" dist/packages-test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-test
+          path: dist/packages-test
+          if-no-files-found: error
+
+  check:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - archlinux:latest
+          - debian:13
+          - ubuntu:26.04
+          - fedora:44
+          - opensuse/leap:16.0
+          - opensuse/tumbleweed
+          - alpine:latest
+          - ghcr.io/void-linux/void-glibc-full:latest
+    name: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-test
+          path: dist
+      - run: docker run --rm -v "$PWD:/src:ro" '${{ matrix.image }}' /src/packaging/check-packages.sh /src/dist/packages-test

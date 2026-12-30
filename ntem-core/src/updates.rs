@@ -1,11 +1,11 @@
 //! Lists the software that has a newer version.
 //!
-//! On Arch the packages of the system belong together: a new one may need new
-//! versions of others, and pacman does not always notice when those are left
+//! On Arch and Tumbleweed the packages of the system belong together: a new one may need new
+//! versions of others, and the package manager does not always notice when those are left
 //! out. They can be chosen one by one, but the window warns about that.
 
 use crate::{
-    packages::{self, Manager, DNF_CACHE, DNF_CACHE_OPTION},
+    packages::{self, Manager, APK_LISTS, DNF_CACHE, DNF_CACHE_OPTION, ZYPPER_LISTS},
     terminal, PackageTask, ResultItem, ResultKind,
 };
 use std::{
@@ -28,7 +28,7 @@ struct Update {
     name: String,
     versions: String,
     source: String,
-    /// Part of the system on Arch, whose packages belong together.
+    /// Part of a system whose packages belong together.
     together: bool,
 }
 
@@ -72,6 +72,22 @@ impl Updates {
                 let new = dnf_updates("%{name}\\t%{evr}\\n", &[])?;
                 let format = "%{NAME}\\t%{VERSION}-%{RELEASE}\\n";
                 read_dnf(&new, &ask("rpm", &["-qa", "--qf", format], &[])?, &packages::system_name())
+            }
+            Manager::Zypper { rolling } => {
+                age = age_of_lists(manager);
+                let list = ask("zypper", &["--no-refresh", "-q", "-x", "list-updates"], &[])?;
+                let source = if rolling { "System".to_string() } else { packages::system_name() };
+                read_zypper(&list, &source, rolling)
+            }
+            Manager::Apk => {
+                age = age_of_lists(manager);
+                read_apk(&ask("apk", &["version", "-l", "<"], &[])?, &packages::system_name())
+            }
+            Manager::Xbps => {
+                // This fetches the lists, but only for itself.
+                let new = ask("xbps-install", &["-Mun"], &[])
+                    .map_err(|_| "Could not fetch the lists. Check the internet connection")?;
+                read_xbps(&new, &ask("xbps-query", &["-l"], &[])?, &packages::system_name())
             }
         };
         let system = updates.iter().any(|update| update.together);
@@ -160,6 +176,9 @@ fn age_of_lists(manager: Manager) -> Option<Duration> {
         Manager::Pacman => "/var/lib/pacman/sync",
         Manager::Apt => "/var/lib/apt/lists",
         Manager::Dnf => DNF_CACHE,
+        Manager::Zypper { .. } => ZYPPER_LISTS,
+        Manager::Apk => APK_LISTS,
+        Manager::Xbps => "/var/db/xbps",
     });
     let inside = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let paths = inside.map(|entry| entry.path()).chain([folder.to_path_buf()]);
@@ -221,6 +240,74 @@ fn read_dnf(new: &str, installed: &str, source: &str) -> Vec<Update> {
         .collect()
 }
 
+/// Reads `<update kind="package" name="…" edition="new" … edition-old="old">`.
+fn read_zypper(list: &str, source: &str, together: bool) -> Vec<Update> {
+    let mut seen = HashSet::new();
+    list.split("<update ")
+        .skip(1)
+        .filter_map(|update| {
+            let update = format!(" {}", update.split('>').next()?);
+            let value = |name| packages::attribute(&update, name);
+            let (name, new) = (value("name")?, value("edition")?);
+            let fits = value("kind")? == "package" && packages::is_safe(&name);
+            (fits && seen.insert(name.clone())).then(|| Update {
+                name,
+                versions: match value("edition-old") {
+                    Some(old) => format!("{old} → {new}"),
+                    None => new,
+                },
+                source: source.to_string(),
+                together,
+            })
+        })
+        .collect()
+}
+
+/// Reads "name-1.0-r0    < 1.1-r0".
+fn read_apk(list: &str, source: &str) -> Vec<Update> {
+    list.lines()
+        .filter_map(|line| {
+            let (package, new) = line.split_once(" < ")?;
+            let package = package.trim();
+            let name = packages::name_in_apk(package).filter(|name| packages::is_safe(name))?;
+            let old = &package[name.len() + 1..];
+            Some(Update {
+                name: name.to_string(),
+                versions: format!("{old} → {}", new.trim()),
+                source: source.to_string(),
+                together: false,
+            })
+        })
+        .collect()
+}
+
+/// Reads "name-1.1_1 update x86_64 …", with the old versions from the list of
+/// what is installed: "ii name-1.0_1   description".
+fn read_xbps(new: &str, installed: &str, source: &str) -> Vec<Update> {
+    let parts = |package| {
+        let name: &str = packages::name_in_xbps(package)?;
+        Some((name, &package[name.len() + 1..]))
+    };
+    let installed: HashMap<_, _> =
+        installed.lines().filter_map(|line| parts(line.split_whitespace().nth(1)?)).collect();
+    new.lines()
+        .filter_map(|line| {
+            let mut words = line.split(' ');
+            let (name, new) = parts(words.next()?)?;
+            let fits = words.next()? == "update" && packages::is_safe(name);
+            fits.then(|| Update {
+                name: name.to_string(),
+                versions: match installed.get(name) {
+                    Some(old) => format!("{old} → {new}"),
+                    None => new.to_string(),
+                },
+                source: source.to_string(),
+                together: false,
+            })
+        })
+        .collect()
+}
+
 fn dnf_updates(format: &str, names: &[&str]) -> Result<String, String> {
     let shared = Path::new(DNF_CACHE).is_dir();
     let cache = if shared { DNF_CACHE_OPTION } else { "-q" };
@@ -262,6 +349,12 @@ pub(crate) fn download(manager: Manager, system: bool, names: &[&str]) -> u64 {
             }
             packages::download_of_apt(&ask("apt-get", &arguments, &[]).unwrap_or_default())
         }
+        Manager::Xbps => {
+            let arguments = [&["-Mun", "--"][..], names].concat();
+            packages::download_of_xbps(&ask("xbps-install", &arguments, &[]).unwrap_or_default())
+        }
+        // zypper only tells this to root, and apk not at all.
+        Manager::Zypper { .. } | Manager::Apk => 0,
         Manager::Dnf => {
             let sizes = dnf_updates("%{name}\\t%{downloadsize}\\n", names).unwrap_or_default();
             let sizes: HashMap<_, _> =
@@ -315,6 +408,20 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].versions, "1-1 → 2-1");
         assert!(updates(Vec::new()).search("").is_empty());
+    }
+
+    #[test]
+    fn lists_single_updates_of_zypper_apk_and_xbps() {
+        let versions = |found: &[Update]| -> Vec<String> {
+            found.iter().map(|update| format!("{} {}", update.name, update.versions)).collect()
+        };
+        let zypper = "<update-list>\n<update kind=\"package\" name=\"vim\" edition=\"2-1\" arch=\"x86_64\" edition-old=\"1-1\"><summary>x</summary></update><update kind=\"patch\" name=\"p\" edition=\"1\"></update>";
+        assert_eq!(versions(&read_zypper(zypper, "openSUSE", false)), ["vim 1-1 → 2-1"]);
+        let apk = "Installed:          Available:\nmusl-utils-1.2.6-r7     < 1.2.6-r9 \n";
+        assert_eq!(versions(&read_apk(apk, "Alpine")), ["musl-utils 1.2.6-r7 → 1.2.6-r9"]);
+        let new = "base-files-0.147_1 update x86_64 https://x 2 1\nnew-1_1 install x86_64 https://x 2 1\n";
+        let found = read_xbps(new, "ii base-files-0.146_1   Files\n", "Void");
+        assert_eq!(versions(&found), ["base-files 0.146_1 → 0.147_1"]);
     }
 
     /// `packaging/build.sh` runs this on each system Ntem has a package for.
