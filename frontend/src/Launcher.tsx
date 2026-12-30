@@ -10,8 +10,9 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.files-on": "folder",
   "ntem.wifi": "wifi",
   "ntem.bluetooth": "bluetooth",
-  "ntem.packages": "package",
-  "ntem.updates": "restart",
+  "ntem.packages": "install",
+  "ntem.uninstall": "uninstall",
+  "ntem.updates": "update",
   "ntem.aur": "package",
   "ntem.windows": "windows",
   "ntem.emoji": "smile",
@@ -62,10 +63,10 @@ function describe({ kind }: ResultItem): Description {
   if ("Window" in kind) return { icon: "windows", label: "Window", action: "Switch" };
   if ("Package" in kind) {
     const { task, source } = kind.Package;
-    if (task === "update") return { icon: "restart", label: "", action: "Update" };
+    if (task === "update") return { icon: "update", label: "", action: "Update" };
     if (task === "updateSome") return { icon: "package", label: source, action: "Update" };
     return task === "remove"
-      ? { icon: "package", label: "Installed", action: "Remove" }
+      ? { icon: "package", label: "Installed", action: "Uninstall" }
       : { icon: "package", label: source, action: "Install" };
   }
   if ("Emoji" in kind) return { icon: "smile", label: "Emoji", action: "Copy" };
@@ -160,19 +161,19 @@ const VIEWS: Record<
   },
   packages: {
     typed: /^(?:install|pkg)\s(.*)$/i,
-    placeholder: "Search apps and packages to install or remove",
-    empty: "",
+    placeholder: "Search software to install",
+    empty: "Type the name of an app, or what it should do.",
     search: api.searchPackages,
   },
   uninstall: {
     typed: /^uninstall\s(.*)$/i,
-    placeholder: "Search what is installed, to remove it",
+    placeholder: "Search software to uninstall",
     empty: "",
     search: api.searchInstalled,
   },
   updates: {
     typed: /^updates?\s(.*)$/i,
-    placeholder: "Search the updates",
+    placeholder: "Search software to update",
     empty: "Everything is up to date.",
     search: api.searchUpdates,
   },
@@ -608,6 +609,7 @@ export default function Launcher({
     if (index === selected) return;
     setSelected(index);
     setConfirming(false);
+    setError("");
   }
 
   const activate = useCallback(
@@ -623,6 +625,7 @@ export default function Launcher({
       if (id === "ntem.quit") return void api.quit();
       if (id === "ntem.files") return openView("files", "");
       if (id === "ntem.packages") return openView("packages", "");
+      if (id === "ntem.uninstall") return openView("uninstall", "");
       if (id === "ntem.updates") return openView("updates", "");
       if (id.startsWith("ntem.packages:")) {
         return openView("packages", id.slice("ntem.packages:".length));
@@ -677,7 +680,7 @@ export default function Launcher({
           ? [
               {
                 label: "Uninstall",
-                icon: "delete" as const,
+                icon: "uninstall" as const,
                 run: async () => openView("uninstall", await api.packageOfApp(id)),
               },
             ]
@@ -770,6 +773,11 @@ export default function Launcher({
     );
   }
 
+  /** Installing and uninstalling each have a list of their own. */
+  function isInstalledAlready(item: ResultItem) {
+    return view === "packages" && "Package" in item.kind && item.kind.Package.task === "remove";
+  }
+
   /** Updates what is ticked, or everything. */
   function update() {
     const some = ticked.length > 0;
@@ -787,6 +795,10 @@ export default function Launcher({
 
   function choose(item: ResultItem) {
     if (view === "updates") return update();
+    if (isInstalledAlready(item)) {
+      setError(`${item.title} is installed already. To remove it, type “uninstall ${item.title}”.`);
+      return;
+    }
     if (questionFor(item) && !confirming) {
       setConfirming(true);
       return;
@@ -847,6 +859,9 @@ export default function Launcher({
       event.preventDefault();
       const name = current && tickName(current);
       if (name && !event.repeat) tick(name);
+      else if (selected > 0) {
+        setError("The packages of the system are updated together. Tick “System” for all of them.");
+      }
     } else if (event.key === "ArrowDown") move(1);
     else if (event.key === "ArrowUp") move(-1);
     else if (event.key === "Enter") {
@@ -877,9 +892,8 @@ export default function Launcher({
       return found.query.trim() ? "Names" : "Recent files";
     }
     if (found?.view === "packages" || found?.view === "uninstall") {
-      return !found.query.trim() && "Package" in item.kind && item.kind.Package.task === "remove"
-        ? "Installed"
-        : "";
+      if (found.query.trim()) return "";
+      return found.view === "uninstall" ? "Installed" : "Set up by Omarchy";
     }
     if (found?.view === "updates") {
       if (!("Package" in item.kind)) return "";
@@ -1031,7 +1045,8 @@ export default function Launcher({
                   if (name) {
                     select(index);
                     tick(name);
-                  } else if (index === selected) choose(item);
+                  } else if (view === "updates" && index > 0) select(index);
+                  else if (index === selected) choose(item);
                   else {
                     select(index);
                     if (!questionFor(item)) void activate(item);
@@ -1139,13 +1154,13 @@ export default function Launcher({
                   {ticked.includes(tickName(current)) ? "Untick" : "Tick"} <kbd>Space</kbd>
                 </span>
               )}
-              <span className="hint">
+              {!isInstalledAlready(current) && <span className="hint">
                 {view === "updates"
                   ? ticked.length > 0
                     ? "Update ticked"
                     : "Update all"
                   : pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
-              </span>
+              </span>}
               {moreActions(current).length > 0 && (
                 <button className="hint" onClick={openActions} type="button">
                   Actions <kbd>Tab</kbd>

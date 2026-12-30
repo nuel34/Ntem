@@ -213,18 +213,18 @@ impl Catalogue {
         Manager::here().is_some_and(|manager| self.changed == last_changes(manager))
     }
 
-    /// What matches `query`, or everything that was installed by choice.
-    /// `installed` leaves out what there is to install.
+    /// What matches `query`. With `installed` only what can be removed, which
+    /// starts as everything that was installed by choice. Otherwise it starts
+    /// with Omarchy's installers.
     pub fn search(&self, query: &str, installed: bool, limit: usize) -> Vec<ResultItem> {
         let query = query.trim().to_lowercase();
+        if query.is_empty() && !installed {
+            return self.installers.iter().map(Installer::item).collect();
+        }
         if query.is_empty() {
             let mut chosen: Vec<_> = self.packages.iter().filter(|p| p.chosen).collect();
             chosen.sort_by_key(|package| package.name.as_str());
-            return (!installed)
-                .then(update_item)
-                .into_iter()
-                .chain(chosen.into_iter().map(Package::item))
-                .collect();
+            return chosen.into_iter().map(Package::item).collect();
         }
         let installers = self.installers.iter().filter(|_| !installed).filter_map(|installer| {
             let rank = rank(&installer.title.to_lowercase(), &installer.about, &query)?;
@@ -265,14 +265,6 @@ impl Catalogue {
             .map(|package| package.name.as_str())
             .collect();
         read_aur(&answer.stdout, &words, &installed, limit)
-    }
-}
-
-fn update_item() -> ResultItem {
-    ResultItem {
-        title: "Updates".to_string(),
-        subtitle: Some("See which software has a newer version".to_string()),
-        kind: ResultKind::Command { id: "ntem.updates".to_string() },
     }
 }
 
@@ -858,10 +850,7 @@ local/firefox 160.0-1
 
     #[test]
     fn lists_what_was_installed_by_choice() {
-        let names: Vec<_> = found(" ").into_iter().map(|(name, ..)| name).collect();
-        assert_eq!(names, ["foot", "my-aur-app"]);
-        let first = catalogue().search("", false, 10).remove(0);
-        assert!(matches!(first.kind, ResultKind::Command { id } if id == "ntem.updates"));
+        assert_eq!(found(" ")[0].1, PackageTask::InstallOmarchy);
         let removable: Vec<_> = search("", true).into_iter().map(|(name, ..)| name).collect();
         assert_eq!(removable, ["foot", "my-aur-app"]);
         assert_eq!(search("firefox", true).len(), 1, "not what could be installed");

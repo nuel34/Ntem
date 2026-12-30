@@ -112,7 +112,8 @@ impl Updates {
             }
         }
         items.extend(self.updates.iter().filter(matching).map(|update| {
-            let name = if update.together { SYSTEM } else { &update.name };
+            // These are only chosen through the row of the system.
+            let name = if update.together { "" } else { &update.name };
             let versions = update.versions.clone();
             item(&update.name, versions, name, PackageTask::UpdateSome, &update.source)
         }));
@@ -283,8 +284,8 @@ mod tests {
             [
                 row("Update all", "", "3 packages · 2 MB to download · last checked 3 days ago"),
                 row("System", SYSTEM, "2 packages, always updated together"),
-                row("glibc", SYSTEM, "2.44-1 → 2.44-2"),
-                row("foot", SYSTEM, "1-1 → 1-2"),
+                row("glibc", "", "2.44-1 → 2.44-2"),
+                row("foot", "", "1-1 → 1-2"),
                 row("zed-git", "zed-git", "r1-1 → r2-1"),
             ]
         );
