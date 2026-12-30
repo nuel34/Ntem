@@ -301,6 +301,13 @@ main:has(.collapsed) {
   color: var(--fg);
   text-align: left;
 }
+.change-note {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
 .empty {
   padding: 28px 10px;
   color: var(--muted);

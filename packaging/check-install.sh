@@ -42,3 +42,30 @@ cat /tmp/log
 test "$status" = 124
 if grep -E 'panicked|cannot open shared object' /tmp/log; then exit 1; fi
 echo "Ntem starts on $PRETTY_NAME"
+
+# Installs and removes a small package as Ntem does it, for someone who has to
+# give a password.
+case $ID in
+debian|ubuntu) apt-get install -qy --no-install-recommends sudo passwd ;;
+fedora) dnf -qy install sudo shadow-utils ;;
+arch) pacman -S --noconfirm --needed sudo ;;
+esac
+useradd -m tester
+echo 'tester:right' | chpasswd
+echo 'tester ALL=(ALL) ALL' > /etc/sudoers.d/tester
+chmod 440 /etc/sudoers.d/tester
+job() { # task password
+    printf '{"task":"%s","name":"figlet","password":"%s"}' "$1" "$2" |
+        sudo -u tester timeout 120 ntem --package-job || true
+}
+test ! -e /usr/bin/figlet
+job install wrong | tee /tmp/answer
+grep -q 'password is not right' /tmp/answer
+test ! -e /usr/bin/figlet
+job install right | tee /tmp/answer
+grep -q done /tmp/answer
+test -e /usr/bin/figlet
+job remove right | tee /tmp/answer
+grep -q done /tmp/answer
+test ! -e /usr/bin/figlet
+echo "Ntem installs and removes software on $PRETTY_NAME"

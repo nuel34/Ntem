@@ -1,8 +1,9 @@
 //! Finds, installs and removes software with the system's own package manager:
 //! pacman, apt or dnf. On Arch it also knows the AUR, and on Omarchy its
-//! installers. Searching uses the lists already on the computer. Changes happen
-//! in a terminal, where the package manager shows what it is about to do and
-//! asks for the password.
+//! installers. Searching uses the lists already on the computer.
+//!
+//! This works out what to run. As nobody is there to answer questions, it also
+//! tells beforehand what else would change.
 
 use crate::{terminal, web_search, PackageTask, ResultItem, ResultKind};
 use serde::Deserialize;
@@ -531,7 +532,8 @@ fn is_safe(text: &str) -> bool {
     })
 }
 
-/// The line that a terminal has to run. `helper` installs from the AUR.
+/// The line that does `task` without asking anything. `helper` installs from
+/// the AUR.
 fn shell_line(
     manager: Manager,
     task: PackageTask,
@@ -541,48 +543,178 @@ fn shell_line(
 ) -> Result<String, String> {
     use Manager::{Apt, Dnf, Pacman};
     use PackageTask::{Install, InstallAur, InstallOmarchy, Remove, Update};
+    // Waits for other updates to finish, and keeps settings that were changed.
+    const APT: &str = "sudo env DEBIAN_FRONTEND=noninteractive apt-get -y \
+        -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confold";
     if task != Update && !is_safe(name) || task != InstallOmarchy && name.contains(' ') {
         return Err("That is not a package name".to_string());
     }
     Ok(match (task, manager) {
-        (Update, _) if omarchy => "omarchy-update".to_string(),
+        (Update, _) if omarchy => "omarchy-update -y".to_string(),
         (Update, Pacman) => match helper {
-            Some(helper) => format!("{helper} -Syu"),
-            None => "sudo pacman -Syu".to_string(),
+            Some(helper) => format!("{helper} -Syu --noconfirm"),
+            None => "sudo pacman -Syu --noconfirm".to_string(),
         },
-        (Update, Apt) => "sudo apt update && sudo apt upgrade".to_string(),
-        (Update, Dnf) => "sudo dnf upgrade --refresh".to_string(),
-        (Install, Pacman) => format!("sudo pacman -S --needed -- {name}"),
-        (Install, Apt) => format!("sudo apt install -- {name}"),
-        (Install, Dnf) => format!("sudo dnf install -- {name}"),
-        (Remove, Pacman) => format!("sudo pacman -Rns -- {name}"),
-        (Remove, Apt) => format!("sudo apt remove -- {name}"),
-        (Remove, Dnf) => format!("sudo dnf remove -- {name}"),
+        (Update, Apt) => format!("sudo apt-get update && {APT} upgrade"),
+        (Update, Dnf) => "sudo dnf upgrade -y --refresh".to_string(),
+        (Install, Pacman) => format!("sudo pacman -S --needed --noconfirm -- {name}"),
+        (Install, Apt) => format!("{APT} install -- {name}"),
+        (Install, Dnf) => format!("sudo dnf install -y -- {name}"),
+        (Remove, Pacman) => format!("sudo pacman -Rns --noconfirm -- {name}"),
+        (Remove, Apt) => format!("{APT} remove -- {name}"),
+        (Remove, Dnf) => format!("sudo dnf remove -y -- {name}"),
         (InstallAur, _) => {
             let helper = helper.ok_or("Installing from the AUR needs yay or paru")?;
-            format!("{helper} -S --needed -- {name}")
+            format!("{helper} -S --needed --noconfirm -- {name}")
         }
         (InstallOmarchy, _) => format!("omarchy install {name}"),
     })
 }
 
-/// The program and arguments that do `task` in a terminal window.
-pub fn command(task: PackageTask, name: &str) -> Result<Vec<String>, String> {
+pub fn command_line(task: PackageTask, name: &str) -> Result<String, String> {
     let manager = Manager::here().ok_or(UNKNOWN)?;
     let omarchy = terminal::is_installed("omarchy-update");
-    let line = shell_line(manager, task, name, aur_helper(), omarchy)?;
-    let advice = match task {
-        // Older lists name versions that the servers no longer have.
-        PackageTask::Install => {
-            " || { echo; echo 'If a file was not found, update everything first.'; false; }"
+    shell_line(manager, task, name, aur_helper(), omarchy)
+}
+
+/// What there is to know before saying yes.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    /// Other packages that go too.
+    pub also_removed: Vec<String>,
+    /// How many bytes come from the internet, where that can be told.
+    pub download: Option<u64>,
+}
+
+pub fn plan(task: PackageTask, name: &str) -> Result<Plan, String> {
+    let manager = Manager::here().ok_or(UNKNOWN)?;
+    command_line(task, name)?;
+    let mut plan = Plan::default();
+    match (task, manager) {
+        (PackageTask::Remove, _) => {
+            plan.also_removed = removed_with(manager, name)?;
+            plan.also_removed.retain(|other| other != name);
         }
-        _ => "",
+        (PackageTask::Install, Manager::Pacman) => {
+            let sizes = output("pacman", &["-Sp", "--print-format", "%s", "--", name]);
+            let sizes = sizes.unwrap_or_default();
+            plan.download = Some(sizes.lines().filter_map(|size| size.parse::<u64>().ok()).sum());
+        }
+        (PackageTask::Install, Manager::Apt) => {
+            let files = output("apt-get", &["install", "-qq", "--print-uris", "--", name]);
+            plan.download = Some(download_of_apt(&files.unwrap_or_default()));
+        }
+        _ => {}
+    }
+    plan.download = plan.download.filter(|bytes| *bytes > 0);
+    Ok(plan)
+}
+
+/// Adds up lines like `'https://…' name.deb 1234 SHA256:…`.
+fn download_of_apt(files: &str) -> u64 {
+    files.lines().filter_map(|line| line.split(' ').nth(2)?.parse::<u64>().ok()).sum()
+}
+
+fn removed_with(manager: Manager, name: &str) -> Result<Vec<String>, String> {
+    let ask = |program: &str, arguments: &[&str]| {
+        let answer = Command::new(program)
+            .args(arguments)
+            .env("LC_ALL", "C.UTF-8")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not run {program}: {error}"))?;
+        let text = [answer.stdout, answer.stderr].concat();
+        Ok::<_, String>((answer.status.success(), String::from_utf8_lossy(&text).into_owned()))
     };
+    match manager {
+        Manager::Pacman => {
+            let (works, text) = ask("pacman", &["-Rsp", "--print-format", "%n", "--", name])?;
+            if works {
+                return Ok(text.lines().filter(|line| is_safe(line)).map(String::from).collect());
+            }
+            let mut needing: Vec<_> = text
+                .lines()
+                .filter_map(|line| line.split(" required by ").nth(1))
+                .map(|other| other.trim().to_string())
+                .collect();
+            needing.dedup();
+            Err(match needing.as_slice() {
+                [] => format!("{name} can't be removed"),
+                [one] => format!("{name} can't be removed: {one} needs it"),
+                [one, others @ ..] => {
+                    format!("{name} can't be removed: {one} and {} more need it", others.len())
+                }
+            })
+        }
+        Manager::Apt => {
+            let (works, text) = ask("apt-get", &["-s", "remove", "--", name])?;
+            if !works {
+                return Err(format!("{name} can't be removed"));
+            }
+            let removed = text.lines().filter_map(|line| line.strip_prefix("Remv "));
+            Ok(removed.filter_map(|line| line.split(' ').next()).map(String::from).collect())
+        }
+        // Without rights dnf does not say. rpm names what needs a package, and
+        // then what needs those.
+        Manager::Dnf => {
+            let mut removed = vec![name.to_string()];
+            loop {
+                let mut arguments = vec!["-e", "--test", "--"];
+                arguments.extend(removed.iter().map(String::as_str));
+                let (works, text) = ask("rpm", &arguments)?;
+                let needing = needing_in_rpm(&text);
+                let new: Vec<_> =
+                    needing.into_iter().filter(|other| !removed.contains(other)).collect();
+                if new.is_empty() {
+                    let unclear = !works && !text.contains("lock");
+                    return if unclear { Err(format!("{name} can't be removed")) } else { Ok(removed) };
+                }
+                removed.extend(new);
+            }
+        }
+    }
+}
+
+/// Finds "… is needed by (installed) name-version-release.arch".
+fn needing_in_rpm(text: &str) -> Vec<String> {
+    let mut names: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split(" is needed by (installed) ").nth(1))
+        .filter_map(|package| package.trim().rsplitn(3, '-').nth(2))
+        .map(String::from)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Whether one of Omarchy's installers asks things, for which it needs a window.
+pub fn asks_questions(task: PackageTask, name: &str) -> bool {
+    if task != PackageTask::InstallOmarchy || !is_safe(name) {
+        return false;
+    }
+    let words: Vec<_> = name.split(' ').collect();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // The last words may be a choice, and not part of the program's name.
+    let script = (1..=words.len()).rev().find_map(|count| {
+        let program = format!("omarchy-install-{}", words[..count].join("-"));
+        std::env::split_paths(&path).find_map(|dir| std::fs::read_to_string(dir.join(&program)).ok())
+    });
+    script.is_none_or(|script| {
+        ["gum choose", "gum confirm", "gum input", "omarchy-launch-floating-terminal"]
+            .iter()
+            .any(|question| script.contains(question))
+    })
+}
+
+/// Runs `line` in a window, for installers that ask questions.
+pub fn in_terminal(line: &str) -> Result<Vec<String>, String> {
     const OMARCHY_WINDOW: &str = "omarchy-launch-floating-terminal-with-presentation";
     if terminal::is_installed(OMARCHY_WINDOW) {
-        return Ok(vec![OMARCHY_WINDOW.to_string(), format!("{line}{advice}")]);
+        return Ok(vec![OMARCHY_WINDOW.to_string(), line.to_string()]);
     }
-    let script = format!("{line}{advice}; echo; printf 'Press Enter to close. '; read -r _");
+    let script = format!("{line}; echo; printf 'Press Enter to close. '; read -r _");
     terminal::wrap_in_terminal(vec!["sh".to_string(), "-c".to_string(), script])
         .ok_or_else(|| "No terminal was found".to_string())
 }
@@ -711,16 +843,16 @@ local/firefox 160.0-1
     fn runs_only_what_it_should() {
         use PackageTask::{Install, InstallAur, InstallOmarchy, Remove, Update};
         let line = |task, name| shell_line(Manager::Pacman, task, name, Some("yay"), true);
-        assert_eq!(line(Install, "gtk+3.0").unwrap(), "sudo pacman -S --needed -- gtk+3.0");
-        assert_eq!(line(Remove, "foot").unwrap(), "sudo pacman -Rns -- foot");
-        assert_eq!(line(InstallAur, "zed-git").unwrap(), "yay -S --needed -- zed-git");
+        assert_eq!(line(Install, "gtk+3.0").unwrap(), "sudo pacman -S --needed --noconfirm -- gtk+3.0");
+        assert_eq!(line(Remove, "foot").unwrap(), "sudo pacman -Rns --noconfirm -- foot");
+        assert_eq!(line(InstallAur, "zed-git").unwrap(), "yay -S --needed --noconfirm -- zed-git");
         assert_eq!(line(InstallOmarchy, "browser zen").unwrap(), "omarchy install browser zen");
-        assert_eq!(line(Update, "").unwrap(), "omarchy-update");
+        assert_eq!(line(Update, "").unwrap(), "omarchy-update -y");
         let plain = |manager, task, name| shell_line(manager, task, name, None, false);
-        assert_eq!(plain(Manager::Pacman, Update, "").unwrap(), "sudo pacman -Syu");
+        assert_eq!(plain(Manager::Pacman, Update, "").unwrap(), "sudo pacman -Syu --noconfirm");
         assert!(plain(Manager::Pacman, InstallAur, "zed-git").is_err());
-        assert_eq!(plain(Manager::Apt, Install, "g++").unwrap(), "sudo apt install -- g++");
-        assert_eq!(plain(Manager::Dnf, Remove, "foot").unwrap(), "sudo dnf remove -- foot");
+        assert!(plain(Manager::Apt, Install, "g++").unwrap().ends_with("force-confold install -- g++"));
+        assert_eq!(plain(Manager::Dnf, Remove, "foot").unwrap(), "sudo dnf remove -y -- foot");
         for name in ["", "a b", "--root=/", "a;reboot", "$(reboot)", "a\nb", "a'b"] {
             assert!(line(Install, name).is_err(), "{name:?}");
             assert!(line(Remove, name).is_err(), "{name:?}");
@@ -729,6 +861,14 @@ local/firefox 160.0-1
             assert!(line(InstallOmarchy, name).is_err(), "{name:?}");
         }
     }
+    #[test]
+    fn tells_what_else_changes() {
+        let rpm = "error: Failed dependencies:\n\tlibx.so()(64bit) is needed by (installed) foo-bar-1.0-2.fc44.x86_64\n\tx is needed by (installed) foo-bar-1.0-2.fc44.x86_64\n";
+        assert_eq!(needing_in_rpm(rpm), ["foo-bar"]);
+        let apt = "'https://x/a.deb' a_1.deb 100 SHA256:0\n'https://x/b.deb' b_1.deb 20 SHA256:0\n";
+        assert_eq!(download_of_apt(apt), 120);
+    }
+
     #[test]
     fn knows_the_package_manager_of_a_system() {
         let of = |release| Manager::of_system(release);
@@ -788,5 +928,12 @@ local/firefox 160.0-1
         assert!(!source.is_empty());
         assert_eq!(owner_of(Path::new("/usr/bin/bash")).as_deref(), Some("bash"));
         assert_eq!(owner_of(Path::new("/nonexistent")), None);
+        // Much needs bash, so it can't go alone.
+        let removal = plan(PackageTask::Remove, "bash");
+        println!("removing bash: {removal:?}");
+        assert!(removal.map_or_else(|error| error.contains("need"), |plan| plan.also_removed.len() > 3));
+        let install = plan(PackageTask::Install, "figlet").unwrap();
+        println!("installing figlet: {install:?}");
+        assert!(install.download.is_some() || Manager::here() == Some(Manager::Dnf));
     }
 }

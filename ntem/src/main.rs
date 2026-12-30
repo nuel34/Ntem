@@ -6,6 +6,7 @@ mod clipboard_history;
 mod desktop;
 mod instance;
 mod launch;
+mod package_job;
 mod paste;
 mod secret_clipboard;
 mod wifi;
@@ -44,7 +45,7 @@ use ntem_core::{
     terminal, units,
     usage::UsageStore,
     web_search,
-    ResultItem, ResultKind,
+    PackageTask, ResultItem, ResultKind,
 };
 
 /// Long enough for a small program that asks a website.
@@ -453,6 +454,40 @@ fn search_packages(
 #[tauri::command(async)]
 fn search_aur(query: String, index: State<'_, LauncherIndex>) -> Result<Vec<ResultItem>, String> {
     catalogue(&index)?.search_aur(&query, 50)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackagePlan {
+    #[serde(flatten)]
+    plan: packages::Plan,
+    needs_password: bool,
+    asks_questions: bool,
+}
+
+/// What to show before a change to the software.
+#[tauri::command(async)]
+fn plan_package(task: PackageTask, name: String) -> Result<PackagePlan, String> {
+    Ok(PackagePlan {
+        plan: packages::plan(task, &name)?,
+        needs_password: package_job::needs_password(),
+        asks_questions: packages::asks_questions(task, &name),
+    })
+}
+
+#[tauri::command(async)]
+fn change_package(
+    app: tauri::AppHandle,
+    task: PackageTask,
+    name: String,
+    password: String,
+) -> Result<(), String> {
+    if packages::asks_questions(task, &name) {
+        let command = packages::in_terminal(&packages::command_line(task, &name)?)?;
+        let mut window = ProcessCommand::new(&command[0]);
+        return launch::start("ntem-packages", window.args(&command[1..]));
+    }
+    package_job::start(app, task, name, password)
 }
 
 /// The package that an app came with, to remove it.
@@ -1006,10 +1041,7 @@ async fn open_result(
             Err("Connections have commands of their own".to_string())
         }
         ResultKind::Emoji { text } => copy_text(text).await,
-        ResultKind::Package { name, task, .. } => {
-            let command = packages::command(task, &name)?;
-            launch::start("ntem-packages", ProcessCommand::new(&command[0]).args(&command[1..]))
-        }
+        ResultKind::Package { .. } => Err("Software changes go through a password".to_string()),
         ResultKind::Window { id, .. } => {
             // Ntem holds on to the keyboard while it shows, so it has to go first.
             if let Some(window) = app.get_webview_window("main") {
@@ -1216,6 +1248,7 @@ fn main() {
         match argument.as_str() {
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
+            package_job::ARGUMENT => std::process::exit(package_job::run()),
             _ => {
                 eprintln!("Usage: ntem [--toggle | --background]");
                 eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");
@@ -1375,6 +1408,8 @@ fn main() {
             search_packages,
             search_aur,
             package_of_app,
+            plan_package,
+            change_package,
             search_windows,
             search_wifi,
             search_bluetooth,

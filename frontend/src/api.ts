@@ -35,7 +35,7 @@ export type ResultKind =
   | {
       Package: {
         name: string;
-        task: "install" | "installAur" | "installOmarchy" | "remove" | "update";
+        task: PackageTask;
         /** Where it comes from, such as "Debian". */
         source: string;
       };
@@ -111,6 +111,10 @@ export const api = {
   searchInstalled: (query: string) =>
     invoke<ResultItem[]>("search_packages", { query, installed: true }),
   searchAur: (query: string) => invoke<ResultItem[]>("search_aur", { query }),
+  planPackage: (task: PackageTask, name: string) =>
+    invoke<PackagePlan>("plan_package", { task, name }),
+  changePackage: (task: PackageTask, name: string, password: string) =>
+    invoke<void>("change_package", { task, name, password }),
   packageOfApp: (id: string) => invoke<string>("package_of_app", { id }),
   searchWindows: (query: string) => invoke<ResultItem[]>("search_windows", { query }),
   searchWifi: (query: string) => invoke<ResultItem[]>("search_wifi", { query }),
@@ -133,6 +137,25 @@ export const api = {
 };
 
 const icons = new Map<string, Promise<string | null>>();
+
+export type PackageTask = "install" | "installAur" | "installOmarchy" | "remove" | "update";
+
+/** What there is to know before a change to the software. */
+export interface PackagePlan {
+  alsoRemoved: string[];
+  /** In bytes, where that can be told. */
+  download: number | null;
+  needsPassword: boolean;
+  /** It then runs in a terminal, to be answered there. */
+  asksQuestions: boolean;
+}
+
+/** How a change to the software is going. */
+export interface PackageProgress {
+  message: string;
+  running: boolean;
+  failed: boolean;
+}
 
 /** What this system allows stays the same, so it is asked once. */
 function askOnce(command: string) {

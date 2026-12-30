@@ -24,7 +24,11 @@ build() {
     (cd frontend && npm ci --no-audit --no-fund && npm run build)
     export CARGO_PROFILE_RELEASE_STRIP=true
     cargo test --release --workspace --locked
-    cargo test --release -p ntem-core --locked reads_the_packages -- --ignored --nocapture
+    # Ntem does this without rights.
+    test=$(find target/release -path '*ntem_core-*' -type f -perm -u+x | head -n1)
+    test -n "$test"
+    install -Dm755 "$test" /tmp/packages-test
+    chroot --userspec=nobody / /tmp/packages-test reads_the_packages --ignored --nocapture
     cargo build --release --locked -p ntem
 }
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIcon, canManagePackages, canPaste, type ResultItem } from "./api";
+import { api, appIcon, canManagePackages, canPaste, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
 import type { AppSettings } from "./settings";
 
@@ -34,11 +34,6 @@ const NEEDS_CONFIRMATION: Record<string, string> = {
 function questionFor(item: ResultItem) {
   if ("Wifi" in item.kind && item.kind.Wifi.state === "connected") {
     return "Press Enter again to disconnect";
-  }
-  if ("Package" in item.kind) {
-    const { task } = item.kind.Package;
-    if (task === "remove") return `Press Enter again to remove ${item.title}`;
-    if (task === "installOmarchy") return `Press Enter again to install ${item.title}`;
   }
   return NEEDS_CONFIRMATION[commandId(item)];
 }
@@ -103,6 +98,32 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
+/** What is about to change, as there is no terminal to show it. */
+function Change({ item, plan }: { item: ResultItem; plan: PackagePlan }) {
+  if (!("Package" in item.kind)) return null;
+  const { task } = item.kind.Package;
+  const others = plan.alsoRemoved;
+  const notes = [
+    task === "installAur" &&
+      "Anyone can add packages to the AUR, and nobody checks them all. Install only what you trust.",
+    others.length > 0 &&
+      `This also removes ${others.slice(0, 12).join(", ")}${
+        others.length > 12 ? ` and ${others.length - 12} more` : ""
+      }.`,
+    plan.download && `Downloads ${(plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
+    plan.asksQuestions
+      ? "This one asks questions, so it opens in a terminal."
+      : "This runs in the background. You can close Ntem, and it tells you when it is done.",
+  ];
+  const title = task === "update" ? item.title : `${describe(item).action} ${item.title}`;
+  return (
+    <div className="tips">
+      <h2 className="group">{title}</h2>
+      {notes.map((note) => note && <p className="note" key={note}>{note}</p>)}
+    </div>
+  );
+}
+
 type View = "root" | "files" | "packages" | "uninstall" | "windows" | "emoji" | "wifi" | "bluetooth";
 
 const VIEWS: Record<
@@ -282,6 +303,9 @@ export default function Launcher({
   // The network whose password is being typed.
   const [joining, setJoining] = useState<string | null>(null);
   const [password, setPassword] = useState("");
+  // The change to the software that waits for the password.
+  const [change, setChange] = useState<{ item: ResultItem; plan: PackagePlan } | null>(null);
+  const [progress, setProgress] = useState<PackageProgress | null>(null);
   const [passwordShown, setPasswordShown] = useState(false);
   const collapsed = compact && view === "root" && !query.trim() && !browsing;
   const upToDate = found?.query === query && found.view === view;
@@ -292,6 +316,15 @@ export default function Launcher({
   const pastes = pasteWorks && settings.pasteDirectly;
   const [managesPackages, setManagesPackages] = useState(false);
   useEffect(() => void canManagePackages().then(setManagesPackages), []);
+  useEffect(() => {
+    const stop = listen<PackageProgress>("ntem://packages", ({ payload }) => {
+      setProgress(payload.running ? payload : null);
+      if (payload.failed) setError(payload.message);
+      // What is installed has changed.
+      if (!payload.running) setShown((count) => count + 1);
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const items = found?.items ?? [];
@@ -423,6 +456,7 @@ export default function Launcher({
 
   function stopJoining() {
     setJoining(null);
+    setChange(null);
     setPassword("");
     setPasswordShown(false);
   }
@@ -488,6 +522,42 @@ export default function Launcher({
     }
   }
 
+  /** Shows what a change to the software would do, and asks for the password. */
+  async function planChange(item: ResultItem) {
+    if (latestBusy.current || !("Package" in item.kind)) return;
+    const { task, name } = item.kind.Package;
+    const asked = latest.current.found;
+    setBusy("Looking at what would change…");
+    setError("");
+    try {
+      const plan = await api.planPackage(task, name);
+      if (latest.current.found === asked) setChange({ item, plan });
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function makeChange() {
+    if (!change || busy || !("Package" in change.item.kind)) return;
+    const { task, name } = change.item.kind.Package;
+    const { asksQuestions, needsPassword } = change.plan;
+    if (needsPassword && !asksQuestions && !password) return;
+    setBusy(needsPassword && !asksQuestions ? "Checking the password…" : "Starting…");
+    setError("");
+    try {
+      await api.changePackage(task, name, password);
+      stopJoining();
+      if (asksQuestions) await getCurrentWindow().hide();
+    } catch (reason) {
+      setError(String(reason));
+      setPassword("");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function join() {
     if (!joining || !password || busy) return;
     const joined = await changeConnection(`Connecting to ${joining}…`, () =>
@@ -513,6 +583,7 @@ export default function Launcher({
 
   const activate = useCallback(
     async (item: ResultItem) => {
+      if ("Package" in item.kind) return await planChange(item);
       if ("Wifi" in item.kind || "Bluetooth" in item.kind || "Switch" in item.kind) {
         return useConnection(item);
       }
@@ -761,6 +832,12 @@ export default function Launcher({
     }
     return "Calculation" in item.kind ? "Calculator" : "";
   };
+  const asksPassword = Boolean(change?.plan.needsPassword && !change.plan.asksQuestions);
+  const passwordLabel = !change
+    ? `Password for ${joining}`
+    : asksPassword
+    ? "Your password"
+    : "Press Enter to go on";
   const searchesClipboard = view === "root" && /^clipboard\b/i.test(query.trim());
 
   return (
@@ -773,11 +850,11 @@ export default function Launcher({
         ) : (
           <Icon name="search" />
         )}
-        {joining !== null ? (
+        {joining !== null || change ? (
           <input
             key="password"
             ref={inputRef}
-            aria-label={`Password for ${joining}`}
+            aria-label={passwordLabel}
             autoComplete="off"
             autoFocus
             onChange={(event) => {
@@ -787,15 +864,15 @@ export default function Launcher({
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                if (!event.repeat) void join();
+                if (!event.repeat) void (change ? makeChange() : join());
               } else if (event.key === "Escape" && !busy) {
                 event.preventDefault();
                 setError("");
                 stopJoining();
               }
             }}
-            placeholder={`Password for ${joining}`}
-            readOnly={busy !== ""}
+            placeholder={passwordLabel}
+            readOnly={busy !== "" || (change !== null && !asksPassword)}
             spellCheck={false}
             type={passwordShown ? "text" : "password"}
             value={password}
@@ -845,7 +922,8 @@ export default function Launcher({
       </div>
 
       <div className="results" hidden={collapsed} id="results" ref={listRef} role="listbox">
-        {actions && current && (
+        {change && <Change {...change} />}
+        {!change && actions && current && (
           <>
             <h2 className="group">{current.title}</h2>
             {actions.map((action, index) => (
@@ -873,7 +951,7 @@ export default function Launcher({
             ))}
           </>
         )}
-        {(actions ? [] : items).map((item, index) => {
+        {(actions || change ? [] : items).map((item, index) => {
           const { icon, label } = describe(item);
           const title = heading(item, index);
           const isNewGroup = title && (index === 0 || heading(items[index - 1], index - 1) !== title);
@@ -948,14 +1026,15 @@ export default function Launcher({
                 : questionFor(current))) ||
             busy ||
             (scanning && "Looking for networks…") ||
+            (!change && progress?.message) ||
             (reading === "busy" && "Looking inside files…") ||
             (reading === "partial" && "Not every file was read. Type more to narrow it down.") ||
             ""}
         </span>
-        {joining !== null ? (
+        {joining !== null || change ? (
           !busy && (
             <>
-              <button
+              {(!change || asksPassword) && <button
                 className="hint"
                 onClick={() => {
                   setPasswordShown(!passwordShown);
@@ -964,9 +1043,9 @@ export default function Launcher({
                 type="button"
               >
                 {passwordShown ? "Hide password" : "Show password"}
-              </button>
+              </button>}
               <span className="hint">
-                Join <kbd>Enter</kbd>
+                {change ? describe(change.item).action : "Join"} <kbd>Enter</kbd>
               </span>
             </>
           )
