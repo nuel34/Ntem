@@ -119,7 +119,7 @@ function Change({ item, plan }: { item: ResultItem; plan: PackagePlan }) {
   return (
     <div className="tips">
       <h2 className="group">{title}</h2>
-      {notes.map((note) => note && <p className="note" key={note}>{note}</p>)}
+      {notes.map((note) => note && <p className="change-note" key={note}>{note}</p>)}
     </div>
   );
 }
