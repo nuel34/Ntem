@@ -1,5 +1,6 @@
 //! ntem-core: launcher engine, app indexing, file search, and command palette logic.
 
+pub mod about;
 pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
@@ -74,6 +75,8 @@ pub enum ResultKind {
     },
     Command { id: String },
     Emoji { text: String },
+    /// Something about this computer, to copy.
+    Detail { text: String },
     Window { id: String, icon: Option<String> },
     /// A network called `title`; `id` is set for saved ones.
     Wifi { id: Option<String>, state: WifiState },

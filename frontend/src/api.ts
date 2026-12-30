@@ -15,6 +15,7 @@ export type ResultKind =
   | { File: { path: string; folder: boolean } }
   | { Command: { id: string } }
   | { Emoji: { text: string } }
+  | { Detail: { text: string } }
   | {
       Wifi: {
         id: string | null;
@@ -105,6 +106,7 @@ export const api = {
   }) => invoke<Snippet>("save_snippet", snippet),
   deleteSnippet: (id: number) => invoke("delete_snippet", { id }),
   search: (query: string) => invoke<ResultItem[]>("search_results", { query }),
+  searchAbout: (query: string) => invoke<ResultItem[]>("search_about", { query }),
   searchEmoji: (query: string) => invoke<ResultItem[]>("search_emoji", { query }),
   searchPackages: (query: string) =>
     invoke<ResultItem[]>("search_packages", { query, installed: false }),
