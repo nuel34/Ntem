@@ -116,8 +116,9 @@ export const api = {
   searchAur: (query: string) => invoke<ResultItem[]>("search_aur", { query }),
   planPackage: (task: PackageTask, name: string) =>
     invoke<PackagePlan>("plan_package", { task, name }),
-  changePackage: (task: PackageTask, name: string, password: string) =>
-    invoke<void>("change_package", { task, name, password }),
+  changePackage: (task: PackageTask, name: string) =>
+    /** Tells whether a terminal was opened for it. */
+    invoke<boolean>("change_package", { task, name }),
   packageOfApp: (id: string) => invoke<string>("package_of_app", { id }),
   searchWindows: (query: string) => invoke<ResultItem[]>("search_windows", { query }),
   searchWifi: (query: string) => invoke<ResultItem[]>("search_wifi", { query }),
@@ -150,9 +151,8 @@ export interface PackagePlan {
   download: number | null;
   /** Updating the system takes the AUR along, whether it was chosen or not. */
   withAur: boolean;
-  needsPassword: boolean;
-  /** It then runs in a terminal, to be answered there. */
-  asksQuestions: boolean;
+  /** The terminal then asks for the password, else a window of the system. */
+  needsTerminal: boolean;
 }
 
 /** How a change to the software is going. */

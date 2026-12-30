@@ -38,6 +38,7 @@ install_files() { # root
     install -Dm644 packaging/ntem.desktop "$1/usr/share/applications/ntem.desktop"
     install -Dm644 ntem/icons/ntem.svg "$1/usr/share/icons/hicolor/scalable/apps/ntem.svg"
     install -Dm644 docs/extensions.md "$1/usr/share/doc/ntem/extensions.md"
+    install -Dm644 packaging/com.ntem.launcher.policy "$1/usr/share/polkit-1/actions/com.ntem.launcher.policy"
     install -Dm644 LICENSE "$1/usr/share/doc/ntem/copyright"
 }
 
@@ -65,7 +66,7 @@ Architecture: $(dpkg --print-architecture)
 Maintainer: nuel34 <nuel34@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, ca-certificates, curl, libayatana-appindicator3-1, libglib2.0-bin, xdg-utils
-Recommends: brightnessctl, wireplumber
+Recommends: brightnessctl, pkexec, wireplumber
 Suggests: network-manager, bluez
 Homepage: https://github.com/nuel34/Ntem
 Description: $summary
@@ -87,7 +88,7 @@ Summary: $summary
 License: MIT
 URL: https://github.com/nuel34/Ntem
 Requires: curl, libayatana-appindicator-gtk3, glib2, xdg-utils, hicolor-icon-theme
-Recommends: brightnessctl, wireplumber
+Recommends: brightnessctl, polkit, wireplumber
 Suggests: NetworkManager, bluez
 %description
 $summary.
@@ -97,6 +98,7 @@ cp -a /build/package/. %{buildroot}/
 /usr/bin/ntem
 /usr/share/applications/ntem.desktop
 /usr/share/icons/hicolor/scalable/apps/ntem.svg
+/usr/share/polkit-1/actions/com.ntem.launcher.policy
 /usr/share/doc/ntem
 EOF
     rpmbuild -bb --define "_rpmdir $out" --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \

@@ -5,6 +5,7 @@ mod clipboard_events;
 mod clipboard_history;
 mod desktop;
 mod instance;
+mod job_root;
 mod launch;
 mod package_job;
 mod paste;
@@ -480,8 +481,7 @@ fn search_aur(query: String, index: State<'_, LauncherIndex>) -> Result<Vec<Resu
 struct PackagePlan {
     #[serde(flatten)]
     plan: packages::Plan,
-    needs_password: bool,
-    asks_questions: bool,
+    needs_terminal: bool,
 }
 
 /// What to show before a change to the software.
@@ -497,24 +497,20 @@ fn plan_package(
         .flatten();
     Ok(PackagePlan {
         plan: packages::plan(task, &name, known)?,
-        needs_password: package_job::needs_password(),
-        asks_questions: packages::asks_questions(task, &name),
+        needs_terminal: packages::needs_terminal(task, &name)?,
     })
 }
 
+/// Returns whether it opened a terminal, which then asks for the password.
 #[tauri::command(async)]
-fn change_package(
-    app: tauri::AppHandle,
-    task: PackageTask,
-    name: String,
-    password: String,
-) -> Result<(), String> {
-    if packages::asks_questions(task, &name) {
-        let command = packages::in_terminal(&packages::command_line(task, &name)?)?;
-        let mut window = ProcessCommand::new(&command[0]);
-        return launch::start("ntem-packages", window.args(&command[1..]));
+fn change_package(app: tauri::AppHandle, task: PackageTask, name: String) -> Result<bool, String> {
+    if !packages::needs_terminal(task, &name)? && package_job::start(app, task, name.clone())? {
+        return Ok(false);
     }
-    package_job::start(app, task, name, password)
+    let command = packages::in_terminal(&packages::command_line(task, &name)?)?;
+    let mut window = ProcessCommand::new(&command[0]);
+    launch::start("ntem-packages", window.args(&command[1..]))?;
+    Ok(true)
 }
 
 /// The package that an app came with, to remove it.
@@ -1073,7 +1069,7 @@ async fn open_result(
             Err("Connections have commands of their own".to_string())
         }
         ResultKind::Emoji { text } | ResultKind::Detail { text } => copy_text(text).await,
-        ResultKind::Package { .. } => Err("Software changes go through a password".to_string()),
+        ResultKind::Package { .. } => Err("Software changes have a way of their own".to_string()),
         ResultKind::Window { id, .. } => {
             // Ntem holds on to the keyboard while it shows, so it has to go first.
             if let Some(window) = app.get_webview_window("main") {
@@ -1270,6 +1266,12 @@ fn read_clipboard(clipboard: &mut Clipboard) -> Option<ClipboardPayload> {
 }
 
 fn main() {
+    // Within a job of its own, Ntem stands in for sudo.
+    let mut arguments = std::env::args_os();
+    let called = arguments.next().unwrap_or_default();
+    if std::path::Path::new(&called).file_name() == Some("sudo".as_ref()) {
+        std::process::exit(job_root::ask(arguments.collect()));
+    }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .init();
@@ -1281,6 +1283,8 @@ fn main() {
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
             package_job::ARGUMENT => std::process::exit(package_job::run()),
+            job_root::ALLOW => std::process::exit(job_root::allow()),
+            job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
             _ => {
                 eprintln!("Usage: ntem [--toggle | --background]");
                 eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");

@@ -17,13 +17,14 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - **Install packages**, or `install firefox`, searches your system's package lists and marks what you already have.
   - **Uninstall packages**, or `uninstall firefox`, lists what you have. `Tab` on any app offers “Uninstall” as well.
   - **Update packages**, or `update` and a space, lists what has a newer version. Press Enter to update everything, or tick packages with `Space` and update only those. On Arch and openSUSE Tumbleweed the packages of the system belong together, so ticking “System” for all of them is best; Ntem warns you when you take only some.
-  - Ntem first shows how much it downloads or what else would be removed, and asks for your password. The rest happens in the background, and a notification tells you when it is done; you can close Ntem meanwhile. Your password goes to `sudo` for that one job and is not kept, so your account must be allowed to use `sudo`.
+  - Ntem first shows how much it downloads or what else would be removed. Then **your system asks for your password in its own window, as it does for other programs; Ntem never sees it**. The rest happens in the background, and a notification tells you when it is done; you can close Ntem meanwhile.
+  - That one password is all you are asked, also for the AUR and Omarchy's updates. Only a few of Omarchy's installers ask questions of their own, so those open in a terminal. So does everything on desktops without a password window (a polkit agent).
   - **Arch and systems made from it**: `pacman`. With `yay` or `paru` installed, you can also search the AUR; this sends what you typed to its website, and only when you ask for it. Anyone can add packages there, so look at them first.
-  - **Omarchy**: its own installers too, such as Steam or Signal, which also set the app up. The few that ask questions open in a terminal.
+  - **Omarchy**: its own installers too, such as Steam or Signal, which also set the app up.
   - **Debian, Ubuntu and systems made from them**: `apt`.
   - **Fedora, RHEL and similar**: `dnf`. Systems that cannot be changed while running, such as Silverblue, are left out.
   - **openSUSE**: `zypper`. Those that cannot be changed while running, such as MicroOS, are left out.
-  - **Alpine and systems made from it**: `apk`. **Void**: `xbps`. Both need `sudo` installed.
+  - **Alpine and systems made from it**: `apk`. **Void**: `xbps`. Both need `polkit` or `sudo` installed.
   - On other systems, such as Gentoo or NixOS, these entries do not show.
 - **Wi-Fi** — pick “Wi-Fi” or type `wifi ` to see the networks in reach, join or leave one, forget a saved one (`Tab`), or turn Wi-Fi off and on. Needs NetworkManager. Networks that ask for an account, such as at a university, have to be set up in the system settings once.
 - **Bluetooth** — pick “Bluetooth” or type `bt ` to connect or disconnect a paired device, see its battery, or turn Bluetooth off and on. New devices are paired in the system settings.

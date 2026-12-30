@@ -43,29 +43,111 @@ test "$status" = 124
 if grep -E 'panicked|cannot open shared object' /tmp/log; then exit 1; fi
 echo "Ntem starts on $PRETTY_NAME"
 
-# Installs and removes a small package as Ntem does it, for someone who has to
-# give a password.
+# Installs and removes a small package as Ntem does it, for someone who needs
+# permission. polkit decides about that, and rules stand in for a person here.
 case $ID in
-debian|ubuntu) apt-get install -qy --no-install-recommends sudo passwd ;;
-fedora) dnf -qy install sudo shadow-utils ;;
-arch) pacman -S --noconfirm --needed sudo ;;
+debian|ubuntu) apt-get install -qy --no-install-recommends polkitd pkexec passwd ;;
+fedora) dnf -qy install polkit shadow-utils util-linux ;;
+arch) pacman -S --noconfirm --needed polkit ;;
 esac
 useradd -m tester
-echo 'tester:right' | chpasswd
-echo 'tester ALL=(ALL) ALL' > /etc/sudoers.d/tester
-chmod 440 /etc/sudoers.d/tester
-job() { # task password
-    printf '{"task":"%s","name":"figlet","password":"%s"}' "$1" "$2" |
-        sudo -u tester timeout 120 ntem --package-job || true
+mkdir -p /run/dbus
+dbus-daemon --system --fork
+polkitd=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' /usr/share/dbus-1/system-services/org.freedesktop.PolicyKit1.service)
+test -x "$polkitd" || polkitd=$(find /usr/lib /usr/libexec -name polkitd -type f | head -n1)
+rule() { # yes, no or nothing
+    rm -f /etc/polkit-1/rules.d/00-tester.rules
+    case $1 in yes|no)
+        answer=$(echo "$1" | tr a-z A-Z)
+        echo "polkit.addRule(function(action, subject) {
+            if (subject.user == 'tester') return polkit.Result.$answer; });" \
+            > /etc/polkit-1/rules.d/00-tester.rules
+        chmod 644 /etc/polkit-1/rules.d/00-tester.rules ;;
+    esac
+    pkill -x polkitd || true
+    sleep 1
+    "$polkitd" --no-debug > /tmp/polkitd 2>&1 &
+    sleep 2
 }
+job() { # task, and a package
+    printf '{"task":"%s","name":"%s"}' "$1" "${2-figlet}" > /tmp/request
+    runuser -u tester -- timeout 120 ntem --package-job < /tmp/request > /tmp/answer || true
+    cat /tmp/answer
+}
+command -v pkill > /dev/null || pkill() { for file in /proc/[0-9]*/comm; do
+    if [ "$(cat "$file" 2>/dev/null)" = "$2" ]; then kill "$(echo "$file" | cut -d/ -f3)"; fi; done; }
 test ! -e /usr/bin/figlet
-job install wrong | tee /tmp/answer
-grep -q 'password is not right' /tmp/answer
+rule nothing # Nobody can be asked, so Ntem would open a terminal.
+job install
+grep -q noWindow /tmp/answer
+rule no
+job install
+grep -q 'did not allow' /tmp/answer
 test ! -e /usr/bin/figlet
-job install right | tee /tmp/answer
+rule yes
+job install
 grep -q done /tmp/answer
 test -e /usr/bin/figlet
-job remove right | tee /tmp/answer
+job remove
 grep -q done /tmp/answer
 test ! -e /usr/bin/figlet
 echo "Ntem installs and removes software on $PRETTY_NAME"
+
+# The AUR and Omarchy call sudo themselves. That has to work after one yes, for
+# someone whom sudo itself allows nothing.
+if [ "$ID" = arch ]; then
+    pacman -S --noconfirm --needed base-devel git
+    sed -i 's/^#*PKGEXT=.*/PKGEXT=.pkg.tar/' /etc/makepkg.conf
+    runuser -u tester -- sh -c 'cd && git clone -q https://aur.archlinux.org/yay-bin.git && cd yay-bin && makepkg'
+    pacman -U --noconfirm /home/tester/yay-bin/yay-bin-[0-9]*.pkg.tar
+    export HOME=/home/tester
+    if runuser -u tester -- sudo -n true; then exit 1; fi
+
+    rule no
+    job installAur figlet-fonts
+    grep -q 'did not allow' /tmp/answer
+    if pacman -Q figlet-fonts; then exit 1; fi
+    rule yes
+    # This also needs figlet, which is not from the AUR.
+    job installAur figlet-fonts
+    grep -q done /tmp/answer
+    pacman -Q figlet figlet-fonts
+    job remove figlet-fonts
+    grep -q done /tmp/answer
+
+    # Asks in all the ways that Omarchy's updater does.
+    cat > /usr/local/bin/omarchy-update <<'END'
+#!/bin/bash
+set -ex
+[[ $(id -un) == tester && $1 == -y ]]
+if [[ -z ${INSIDE:-} ]]; then
+    INSIDE=1 SHELL=/bin/bash exec script -qefc "$0 $*" /tmp/update.log
+fi
+[[ -t 0 ]]
+sudo true
+sudo -v
+sudo -n true
+/usr/bin/sudo -n /usr/bin/true
+[[ $(sudo id -u) == 0 && $(sudo sh -c 'echo $SUDO_USER') == tester ]]
+[[ $(echo through | sudo cat) == through ]]
+cd /usr && [[ $(sudo pwd) == /usr ]]
+status=0; sudo sh -c 'exit 7' || status=$?; [[ $status == 7 ]]
+/usr/bin/sudo -b -- sh -c 'sleep 1; touch /root/background'
+sudo pacman -S --noconfirm sudo # Replaces the file that is hidden.
+/usr/bin/sudo -n true
+sudo touch /root/updated
+sleep 2
+END
+    chmod 755 /usr/local/bin/omarchy-update
+    job update ''
+    cat /tmp/update.log
+    grep -q done /tmp/answer
+    test -e /root/updated
+    test -e /root/background
+    # Nothing is left of it.
+    sleep 1
+    if pgrep -f allow-job; then exit 1; fi
+    if runuser -u tester -- sudo -n true; then exit 1; fi
+    runuser -u tester -- sh -c '! NTEM_JOB=ntem-job-1 ntem --ask-for-job true'
+    echo "One yes is enough for the AUR and for Omarchy's updater"
+fi

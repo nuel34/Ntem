@@ -985,6 +985,27 @@ fn needing_in_rpm(text: &str) -> Vec<String> {
     names
 }
 
+/// Lets the window of the desktop ask for the password, and never the terminal.
+pub const ASK: &str = "pkexec --disable-internal-agent";
+
+/// The command with that window in place of `sudo`, which asks once for all of
+/// it. The AUR and Omarchy's own programs call `sudo` themselves, time and
+/// again, so those need more help.
+pub fn window_line(line: &str) -> Option<String> {
+    let parts: Option<Vec<_>> = line.split(" && ").map(|part| part.strip_prefix("sudo ")).collect();
+    Some(match parts?.as_slice() {
+        [only] => format!("{ASK} {only}"),
+        // Names can't hold quotes, and nothing else here does.
+        many => format!("{ASK} sh -c '{}'", many.join(" && ")),
+    })
+}
+
+/// Whether a change has to be made in a terminal, as nothing else can ask.
+pub fn needs_terminal(task: PackageTask, name: &str) -> Result<bool, String> {
+    command_line(task, name)?;
+    Ok(!terminal::is_installed("pkexec") || asks_questions(task, name))
+}
+
 /// Whether one of Omarchy's installers asks things, for which it needs a window.
 pub fn asks_questions(task: PackageTask, name: &str) -> bool {
     if task != PackageTask::InstallOmarchy || !is_safe(name) {
@@ -1178,6 +1199,18 @@ local/firefox 160.0-1
         assert!(plain(rolling, UpdateSome, "@@system").unwrap().contains(" dist-upgrade;"));
         assert!(plain(rolling, UpdateSome, "@a @b").unwrap().contains(" update -- a b;"));
         assert!(plain(rolling, UpdateSome, "@-a").is_err());
+        let window = |line: Result<String, String>| window_line(&line.unwrap());
+        assert_eq!(
+            window(line(Install, "foot")).unwrap(),
+            "pkexec --disable-internal-agent pacman -S --needed --noconfirm -- foot"
+        );
+        assert_eq!(
+            window(plain(Manager::Xbps, UpdateSome, "foot")).unwrap(),
+            "pkexec --disable-internal-agent sh -c 'xbps-install -Suy xbps && xbps-install -uy -- foot'"
+        );
+        assert_eq!(window(line(Update, "")), None);
+        assert_eq!(window(line(InstallAur, "zed-git")), None);
+        assert_eq!(window(line(UpdateSome, "@foot b")), None);
         let names = ["a".to_string(), "b".to_string()];
         assert_eq!(remove_with_rpm(&names).unwrap(), "sudo rpm -e --allmatches -- a b");
         assert!(remove_with_rpm(&["a; b".to_string()]).is_err());
@@ -1319,8 +1352,10 @@ local/firefox 160.0-1
     fn changes_the_packages_of_this_container() {
         assert_eq!(std::env::var("NTEM_MAY_CHANGE_PACKAGES").as_deref(), Ok("yes"));
         let run = |task, name: &str| {
-            let line = command_line(task, name).unwrap();
+            let line = window_line(&command_line(task, name).unwrap()).unwrap();
             println!("$ {line}");
+            // Nobody is here to answer, and this is root already.
+            let line = line.replace(ASK, "");
             let status = Command::new("sh").args(["-c", &line]).stdin(Stdio::null()).status();
             assert!(status.unwrap().success(), "{line}");
         };

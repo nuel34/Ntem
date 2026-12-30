@@ -2,11 +2,12 @@
 //!
 //! The work is done by a second `ntem`, with `--package-job`, which goes on when
 //! the launcher is closed: stopping a package manager halfway can break things.
-//! It gets the password through a pipe and hands it to `sudo`, once. `sudo` then
-//! remembers it for this one job, as it does for a terminal window, so the job
-//! runs in a terminal of its own that nobody sees.
+//! `pkexec` lets the desktop ask for the password in a window of its own, so Ntem
+//! never sees it. What calls `sudo` by itself gets its answers from `job_root`.
+//! The job runs in a terminal that nobody sees, as some package
+//! managers want one.
 
-use crate::launch;
+use crate::{job_root, launch};
 use gio::{glib::Variant, prelude::*};
 use ntem_core::{packages, updates, PackageTask};
 use serde::{Deserialize, Serialize};
@@ -21,26 +22,10 @@ use tauri::Emitter;
 
 pub const ARGUMENT: &str = "--package-job";
 
-/// Printed once `sudo` has agreed. Nothing before it comes from the job itself.
-const AGREED: &str = "ntem: sudo agreed";
-const REFUSED: i32 = 97;
+/// Stands for the lack of a window to ask in.
+const NO_WINDOW: &str = "Nothing here can ask for your password";
 /// Something silent for this long is waiting for an answer nobody can give.
 const SILENCE: i32 = 30 * 60 * 1000;
-
-/// `sudo -n true` tells whether it remembers. If not, it would ask halfway.
-const SCRIPT: &str = r#"
-sudo -S -v || exit 97
-sudo -n true || { echo 'sudo is set up to ask for the password every time'; exit 97; }
-exec </dev/null
-echo 'ntem: sudo agreed'
-(while sleep 45; do sudo -n -v || exit; done) >/dev/null 2>&1 &
-keep=$!
-sh -c "$1"
-status=$?
-kill "$keep" 2>/dev/null
-sudo -k
-exit "$status"
-"#;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -48,7 +33,6 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 struct Request {
     task: PackageTask,
     name: String,
-    password: String,
 }
 
 /// What the job tells the launcher, one on each line.
@@ -56,6 +40,8 @@ struct Request {
 #[serde(rename_all = "camelCase")]
 enum Report {
     Started,
+    /// There is no window to ask in, as on some small desktops.
+    NoWindow,
     Done,
     Failed(String),
 }
@@ -67,40 +53,20 @@ struct Progress {
     failed: bool,
 }
 
-/// Whether `sudo` works without a password here.
-pub fn needs_password() -> bool {
-    let answer = Command::new("sudo")
-        .args(["-n", "true"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    !answer.is_ok_and(|status| status.success())
-}
-
-/// Returns once the password has been accepted. The window hears of the rest.
-pub fn start(
-    app: tauri::AppHandle,
-    task: PackageTask,
-    name: String,
-    password: String,
-) -> Result<(), String> {
+/// Returns once permission has been given, and the window hears of the rest, or
+/// `false` if there is no way to ask for it here.
+pub fn start(app: tauri::AppHandle, task: PackageTask, name: String) -> Result<bool, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("Ntem is still busy with other software. Wait until that is done".to_string());
     }
-    let started = begin(app, task, name, password);
-    if started.is_err() {
+    let started = begin(app, task, name);
+    if started != Ok(true) {
         RUNNING.store(false, Ordering::SeqCst);
     }
     started
 }
 
-fn begin(
-    app: tauri::AppHandle,
-    task: PackageTask,
-    name: String,
-    password: String,
-) -> Result<(), String> {
+fn begin(app: tauri::AppHandle, task: PackageTask, name: String) -> Result<bool, String> {
     // This also works when an update has replaced the file.
     let mut job = Command::new("/proc/self/exe")
         .arg(ARGUMENT)
@@ -116,7 +82,7 @@ fn begin(
         return Err("Could not start".to_string());
     };
     let doing = words(task, &name).0;
-    let request = serde_json::to_vec(&Request { task, name, password })
+    let request = serde_json::to_vec(&Request { task, name })
         .map_err(|_| "Could not start".to_string())?;
     input.write_all(&request).map_err(|error| format!("Could not start: {error}"))?;
     drop(input);
@@ -125,20 +91,26 @@ fn begin(
         .lines()
         .map_while(Result::ok)
         .filter_map(|line| serde_json::from_str::<Report>(&line).ok());
-    match reports.next() {
-        Some(Report::Started) => {}
+    let first = reports.next();
+    match first {
+        // Some finish without a word.
+        Some(Report::Started | Report::Done) => {}
+        Some(Report::NoWindow) => {
+            launch::reap_when_done(job);
+            return Ok(false);
+        }
         Some(Report::Failed(error)) => {
             launch::reap_when_done(job);
             return Err(error);
         }
-        _ => return Err("The job stopped by itself".to_string()),
+        None => return Err("The job stopped by itself".to_string()),
     }
     let tell = move |message: String, running, failed| {
         let _ = app.emit("ntem://packages", Progress { message, running, failed });
     };
     tell(format!("{doing}…"), true, false);
     std::thread::spawn(move || {
-        let last = reports.next();
+        let last = if matches!(first, Some(Report::Done)) { first } else { reports.next() };
         let _ = job.wait();
         RUNNING.store(false, Ordering::SeqCst);
         match last {
@@ -147,7 +119,7 @@ fn begin(
             _ => tell("The job stopped by itself".to_string(), false, true),
         }
     });
-    Ok(())
+    Ok(true)
 }
 
 /// What is going on, and what to say when it went well.
@@ -178,7 +150,7 @@ pub fn run() -> i32 {
     let mut request = Vec::new();
     let read = std::io::stdin().read_to_end(&mut request);
     let request = serde_json::from_slice::<Request>(&request);
-    let (Ok(_), Ok(Request { task, name, password })) = (read, request) else {
+    let (Ok(_), Ok(Request { task, name })) = (read, request) else {
         eprintln!("This is for Ntem itself");
         return 2;
     };
@@ -189,14 +161,28 @@ pub fn run() -> i32 {
         }
     };
     let mut started = false;
+    let (doing, done) = words(task, &name);
     let result = packages::command_line(task, &name).and_then(|line| {
-        run_unseen(&line, password, || {
+        let agreed = || {
             started = true;
             report(&Report::Started);
-        })
+        };
+        match packages::window_line(&line) {
+            Some(line) => {
+                give_reason(line.trim_start_matches(packages::ASK), &doing);
+                let mut command = Command::new("sh");
+                // pkexec refuses shells that the system does not list.
+                command.args(["-c", &line]).env("SHELL", "/bin/sh");
+                run_unseen(command, false, agreed)
+            }
+            None => run_with_rights(&line, &doing, agreed),
+        }
     });
-    let (doing, done) = words(task, &name);
     match result {
+        Err(error) if error == NO_WINDOW => {
+            report(&Report::NoWindow);
+            1
+        }
         Ok(()) => {
             report(&Report::Done);
             let updated = matches!(task, PackageTask::Update | PackageTask::UpdateSome);
@@ -215,13 +201,62 @@ pub fn run() -> i32 {
     }
 }
 
-fn run_unseen(line: &str, password: String, mut agreed: impl FnMut()) -> Result<(), String> {
+/// Omarchy's window can say what a command is for.
+fn give_reason(command: &str, doing: &str) {
+    let reason = format!("Ntem asks for this: {doing}");
+    let _ = Command::new("omarchy-shell")
+        .args(["-q", "omarchy.polkit", "expect", command.trim(), &reason])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// For what calls `sudo` time and again: asks once, and then answers each call.
+fn run_with_rights(line: &str, doing: &str, mut agreed: impl FnMut()) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("Could not start: {error}");
+    let program = job_root::own_path().ok_or("Could not find Ntem")?;
+    let (name, socket) = job_root::listen().map_err(failed)?;
+    give_reason(&format!("{} {}", program.display(), job_root::ALLOW), doing);
+    let mut words = packages::ASK.split(' ');
+    let mut rights = Command::new(words.next().unwrap_or_default())
+        .args(words)
+        .arg(program)
+        .arg(job_root::ALLOW)
+        .env("SHELL", "/bin/sh")
+        .stdin(socket)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut answer = String::new();
+    if let Some(output) = rights.stdout.take() {
+        let _ = BufReader::new(output).read_line(&mut answer);
+    }
+    if answer.trim() != job_root::ALLOWED {
+        let mut said = String::new();
+        if let Some(mut errors) = rights.stderr.take() {
+            let _ = errors.read_to_string(&mut said);
+        }
+        let _ = rights.wait();
+        return Err(why_refused(&said));
+    }
+    agreed();
+    let result = run_unseen(job_root::command(line, &name), true, || {});
+    // It ends by itself, as the job is over.
+    let _ = rights.wait();
+    result
+}
+
+fn run_unseen(
+    mut command: Command,
+    mut started: bool,
+    mut agreed: impl FnMut(),
+) -> Result<(), String> {
     let (screen, inside) = open_terminal()?;
-    let mut command = Command::new("sh");
     command
-        .args(["-c", SCRIPT, "ntem", line])
         .env("LC_ALL", "C.UTF-8")
-        .stdin(Stdio::piped())
+        .stdin(Stdio::null())
         .stdout(inside.try_clone().map_err(|error| error.to_string())?)
         .stderr(inside);
     // SAFETY: both calls are allowed between fork and exec.
@@ -236,12 +271,6 @@ fn run_unseen(line: &str, password: String, mut agreed: impl FnMut()) -> Result<
     let mut job = command.spawn().map_err(|error| format!("Could not start: {error}"))?;
     // Else this process keeps the inside open, and never sees the end.
     drop(command);
-    if let Some(mut input) = job.stdin.take() {
-        let _ = input.write_all(format!("{password}\n").as_bytes());
-    }
-    drop(password);
-
-    let mut started = false;
     let mut said = Vec::new();
     let mut buffer = [0; 4096];
     let mut screen = screen;
@@ -254,9 +283,9 @@ fn run_unseen(line: &str, password: String, mut agreed: impl FnMut()) -> Result<
         // Reading fails when the last program has closed the terminal.
         let Ok(count @ 1..) = screen.read(&mut buffer) else { break };
         said.extend_from_slice(&buffer[..count]);
-        if !started && String::from_utf8_lossy(&said).contains(AGREED) {
+        // It is silent until permission has been given or refused.
+        if !started && said.contains(&b'\n') && !is_refusal(&String::from_utf8_lossy(&said)) {
             started = true;
-            said.clear();
             agreed();
         }
         if said.len() > 64 * 1024 {
@@ -273,7 +302,7 @@ fn run_unseen(line: &str, password: String, mut agreed: impl FnMut()) -> Result<
         return Ok(());
     }
     let said = String::from_utf8_lossy(&said);
-    Err(if !started && status.code() == Some(REFUSED) {
+    Err(if !started && is_refusal(&said) {
         why_refused(&said)
     } else {
         what_went_wrong(&said)
@@ -303,19 +332,20 @@ fn wait_for_output(screen: &File) -> bool {
     unsafe { libc::poll(&mut wanted, 1, SILENCE) != 0 }
 }
 
+/// How `pkexec` begins when it does not run the command.
+fn is_refusal(said: &str) -> bool {
+    said.trim_start().starts_with("Error ")
+}
+
 fn why_refused(said: &str) -> String {
-    let lower = said.to_lowercase();
-    let has = |text: &str| lower.contains(text);
-    if has("sudoers") || has("not allowed") || has("may not run") {
-        "This account may not install software with sudo".to_string()
-    } else if has("every time") {
-        "sudo is set up to ask for the password every time, so Ntem can't do this".to_string()
-    } else if has("not found") {
-        "This needs sudo, which is not installed".to_string()
-    } else if has("locked") {
-        "Too many wrong passwords. Try again later".to_string()
+    let has = |text: &str| said.contains(text);
+    if has("Request dismissed") {
+        "You cancelled it, so nothing was changed".to_string()
+    } else if has("Not authorized") {
+        "Your system did not allow it, so nothing was changed".to_string()
     } else {
-        "That password is not right".to_string()
+        // No agent, or no polkit at all.
+        NO_WINDOW.to_string()
     }
 }
 
@@ -404,10 +434,32 @@ mod tests {
     }
 
     #[test]
-    fn tells_a_wrong_password_from_other_refusals() {
-        assert_eq!(why_refused("Sorry, try again."), "That password is not right");
-        assert!(why_refused("u is not in the sudoers file.").contains("may not"));
-        assert!(why_refused("sh: sudo: not found").contains("not installed"));
+    fn tells_refusals_apart() {
+        let refusal = |why: &str| {
+            let said = format!("Error executing command as another user: {why}\r\n");
+            assert!(is_refusal(&said));
+            why_refused(&said)
+        };
+        assert!(refusal("Request dismissed").contains("cancelled"));
+        assert!(refusal("Not authorized").contains("not allow"));
+        assert_eq!(refusal("No authentication agent found."), NO_WINDOW);
+        assert!(!is_refusal("error: target not found: x"));
+        assert!(!is_refusal("Error: Unable to find a match: x"));
+    }
+
+    #[test]
+    fn hears_when_the_command_runs() {
+        let mut agreed = 0;
+        let run = |line: &str, agreed: &mut dyn FnMut()| {
+            let mut command = Command::new("sh");
+            command.args(["-c", line]);
+            run_unseen(command, false, agreed)
+        };
+        assert_eq!(run("echo working; echo 'error: x'; false", &mut || agreed += 1), Err("error: x".into()));
+        assert_eq!(run("true", &mut || agreed += 10), Ok(()));
+        let refused = "echo 'Error executing command as another user: Request dismissed'; exit 126";
+        assert!(run(refused, &mut || agreed += 100).is_err());
+        assert_eq!(agreed, 1);
     }
 
     #[test]
