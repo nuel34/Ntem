@@ -13,6 +13,11 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 
 - **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
 - **Window switching** — pick “Switch windows” or type `window ` to go to an open window. Works on Hyprland, Sway and X11; other Wayland desktops, such as GNOME and KDE, do not let apps do this.
+- **Installing and removing apps** — pick “Install or remove apps” or type `install firefox` or `uninstall firefox`. Ntem searches your system's own package lists and marks what you already have; press Enter to install a package, or twice to remove one. `Tab` on any app offers “Uninstall”, and “Update everything” updates the system. The work is done by your package manager in a terminal, where it shows what will change and asks for your password.
+  - **Arch and systems made from it**: `pacman`. With `yay` or `paru` installed, you can also search the AUR; this sends what you typed to its website, and only when you ask for it. Anyone can add packages there, so look at them first.
+  - **Omarchy**: its own installers too, such as Steam or Signal, which also set the app up.
+  - **Debian, Ubuntu and systems made from them**: `apt`.
+  - **Fedora, RHEL and similar**: `dnf`. Systems that cannot be changed while running, such as Silverblue, are left out.
 - **Wi-Fi** — pick “Wi-Fi” or type `wifi ` to see the networks in reach, join or leave one, forget a saved one (`Tab`), or turn Wi-Fi off and on. Needs NetworkManager. Networks that ask for an account, such as at a university, have to be set up in the system settings once.
 - **Bluetooth** — pick “Bluetooth” or type `bt ` to connect or disconnect a paired device, see its battery, or turn Bluetooth off and on. New devices are paired in the system settings.
 - **Emoji** — pick “Emoji” or type `emoji fire`, and press Enter. The ones you use come first.
@@ -145,6 +150,7 @@ Ntem/
 │       ├── calculator.rs      # Inline arithmetic evaluation
 │       ├── desktop_exec.rs     # Reads the start command of an app
 │       ├── command_palette.rs  # Built-in system commands
+│       ├── packages.rs         # Finds, installs and removes software
 │       ├── file_search.rs      # In-memory file name search
 │       └── system_control.rs  # Brightness and volume controls
 ├── ntem-hotkey/        # Library — global keyboard hotkey listener

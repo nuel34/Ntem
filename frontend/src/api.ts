@@ -8,6 +8,7 @@ export type ResultKind =
         icon: string | null;
         terminal: boolean;
         keywords: string[];
+        id: string;
         actions: Array<{ name: string; exec: string }>;
       };
     }
@@ -31,6 +32,14 @@ export type ResultKind =
     }
   | { ClipboardHistory: { id: number } }
   | { Web: { url: string } }
+  | {
+      Package: {
+        name: string;
+        task: "install" | "installAur" | "installOmarchy" | "remove" | "update";
+        /** Where it comes from, such as "Debian". */
+        source: string;
+      };
+    }
   | {
       Extension: {
         id: string;
@@ -97,6 +106,12 @@ export const api = {
   deleteSnippet: (id: number) => invoke("delete_snippet", { id }),
   search: (query: string) => invoke<ResultItem[]>("search_results", { query }),
   searchEmoji: (query: string) => invoke<ResultItem[]>("search_emoji", { query }),
+  searchPackages: (query: string) =>
+    invoke<ResultItem[]>("search_packages", { query, installed: false }),
+  searchInstalled: (query: string) =>
+    invoke<ResultItem[]>("search_packages", { query, installed: true }),
+  searchAur: (query: string) => invoke<ResultItem[]>("search_aur", { query }),
+  packageOfApp: (id: string) => invoke<string>("package_of_app", { id }),
   searchWindows: (query: string) => invoke<ResultItem[]>("search_windows", { query }),
   searchWifi: (query: string) => invoke<ResultItem[]>("search_wifi", { query }),
   searchBluetooth: (query: string) => invoke<ResultItem[]>("search_bluetooth", { query }),
@@ -119,13 +134,16 @@ export const api = {
 
 const icons = new Map<string, Promise<string | null>>();
 
-let pasting: Promise<boolean> | undefined;
-
-/** Whether Ntem can paste on this desktop. It stays the same, so it is asked once. */
-export function canPaste() {
-  pasting ??= invoke<boolean>("can_paste").catch(() => false);
-  return pasting;
+/** What this system allows stays the same, so it is asked once. */
+function askOnce(command: string) {
+  let answer: Promise<boolean> | undefined;
+  return () => (answer ??= invoke<boolean>(command).catch(() => false));
 }
+
+/** Whether Ntem can paste on this desktop. */
+export const canPaste = askOnce("can_paste");
+/** Whether Ntem knows the package manager of this system. */
+export const canManagePackages = askOnce("can_manage_packages");
 
 /** An app's icon, asked for once and then remembered. */
 export function appIcon(name: string) {

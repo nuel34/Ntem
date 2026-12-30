@@ -17,6 +17,25 @@ pub fn index_applications() -> Vec<ResultItem> {
     index_data_dirs(&data_dirs)
 }
 
+/// The desktop files called `id`, the one in use first.
+pub fn desktop_files(id: &str) -> Vec<PathBuf> {
+    let Ok(xdg) = BaseDirectories::new() else {
+        return Vec::new();
+    };
+    std::iter::once(xdg.get_data_home())
+        .chain(xdg.get_data_dirs())
+        .flat_map(|dir| {
+            let app_dir = dir.join("applications");
+            let entries = WalkDir::new(&app_dir).follow_links(true).into_iter();
+            entries
+                .filter_map(Result::ok)
+                .map(walkdir::DirEntry::into_path)
+                .filter(|path| desktop_file_id(&app_dir, path).strip_suffix(".desktop") == Some(id))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Scans `data_dirs` in order of priority. An entry in an earlier directory
 /// replaces one with the same desktop file ID in a later directory, even when
 /// it only hides the app.

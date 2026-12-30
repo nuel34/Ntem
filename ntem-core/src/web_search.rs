@@ -82,7 +82,7 @@ pub fn result(shortcut: &WebShortcut, query: &str) -> ResultItem {
     }
 }
 
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     encode_bytes(text.as_bytes(), false)
 }
 

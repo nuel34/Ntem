@@ -12,6 +12,7 @@ const paths = {
   keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8",
   lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",
   moon: "M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",
+  package: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
   pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7",
   power: "M12 3v9M6.5 7a8 8 0 1 0 11 0",
   restart: "M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5",

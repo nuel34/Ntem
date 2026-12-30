@@ -24,6 +24,7 @@ build() {
     (cd frontend && npm ci --no-audit --no-fund && npm run build)
     export CARGO_PROFILE_RELEASE_STRIP=true
     cargo test --release --workspace --locked
+    cargo test --release -p ntem-core --locked reads_the_packages -- --ignored --nocapture
     cargo build --release --locked -p ntem
 }
 

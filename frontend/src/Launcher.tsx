@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIcon, canPaste, type ResultItem } from "./api";
+import { api, appIcon, canManagePackages, canPaste, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
 import type { AppSettings } from "./settings";
 
@@ -10,6 +10,8 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.files-on": "folder",
   "ntem.wifi": "wifi",
   "ntem.bluetooth": "bluetooth",
+  "ntem.packages": "package",
+  "ntem.aur": "package",
   "ntem.windows": "windows",
   "ntem.emoji": "smile",
   "ntem.clipboard": "clipboard",
@@ -32,6 +34,11 @@ const NEEDS_CONFIRMATION: Record<string, string> = {
 function questionFor(item: ResultItem) {
   if ("Wifi" in item.kind && item.kind.Wifi.state === "connected") {
     return "Press Enter again to disconnect";
+  }
+  if ("Package" in item.kind) {
+    const { task } = item.kind.Package;
+    if (task === "remove") return `Press Enter again to remove ${item.title}`;
+    if (task === "installOmarchy") return `Press Enter again to install ${item.title}`;
   }
   return NEEDS_CONFIRMATION[commandId(item)];
 }
@@ -57,6 +64,13 @@ function describe({ kind }: ResultItem): Description {
     return { icon: "power", label: "Switch", action: kind.Switch.on ? "Turn on" : "Turn off" };
   }
   if ("Window" in kind) return { icon: "windows", label: "Window", action: "Switch" };
+  if ("Package" in kind) {
+    const { task, source } = kind.Package;
+    if (task === "update") return { icon: "restart", label: "System", action: "Update" };
+    return task === "remove"
+      ? { icon: "package", label: "Installed", action: "Remove" }
+      : { icon: "package", label: source, action: "Install" };
+  }
   if ("Emoji" in kind) return { icon: "smile", label: "Emoji", action: "Copy" };
   if ("Calculation" in kind) {
     return { icon: "calculator", label: "Result", action: "Copy result" };
@@ -89,7 +103,7 @@ function describe({ kind }: ResultItem): Description {
 }
 
 /** Screens of their own, apart from apps and commands. */
-type View = "root" | "files" | "windows" | "emoji" | "wifi" | "bluetooth";
+type View = "root" | "files" | "packages" | "uninstall" | "windows" | "emoji" | "wifi" | "bluetooth";
 
 const VIEWS: Record<
   Exclude<View, "root">,
@@ -106,6 +120,18 @@ const VIEWS: Record<
     placeholder: "Search files by name or by what is inside",
     empty: "No files in your home folder yet.",
     search: api.searchFiles,
+  },
+  packages: {
+    typed: /^(?:install|pkg)\s(.*)$/i,
+    placeholder: "Search apps and packages to install or remove",
+    empty: "",
+    search: api.searchPackages,
+  },
+  uninstall: {
+    typed: /^uninstall\s(.*)$/i,
+    placeholder: "Search what is installed, to remove it",
+    empty: "",
+    search: api.searchInstalled,
   },
   windows: {
     typed: /^windows?\s(.*)$/i,
@@ -264,6 +290,8 @@ export default function Launcher({
   const [pasteWorks, setPasteWorks] = useState(false);
   useEffect(() => void canPaste().then(setPasteWorks), []);
   const pastes = pasteWorks && settings.pasteDirectly;
+  const [managesPackages, setManagesPackages] = useState(false);
+  useEffect(() => void canManagePackages().then(setManagesPackages), []);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const items = found?.items ?? [];
@@ -441,6 +469,25 @@ export default function Launcher({
     }
   }
 
+  /** Shows what the AUR has in place of the packages listed now. */
+  async function searchAur(text: string) {
+    if (latestBusy.current) return;
+    const asked = latest.current.found;
+    setBusy("Asking the AUR…");
+    setError("");
+    try {
+      const next = await api.searchAur(text);
+      // Something else may have been typed by now.
+      if (latest.current.found !== asked || !asked) return;
+      setFound({ ...asked, items: next, contentsAt: next.length });
+      setSelected(0);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function join() {
     if (!joining || !password || busy) return;
     const joined = await changeConnection(`Connecting to ${joining}…`, () =>
@@ -475,6 +522,11 @@ export default function Launcher({
       if (id === "ntem.settings") return onOpenSettings();
       if (id === "ntem.quit") return void api.quit();
       if (id === "ntem.files") return openView("files", "");
+      if (id === "ntem.packages") return openView("packages", "");
+      if (id.startsWith("ntem.packages:")) {
+        return openView("packages", id.slice("ntem.packages:".length));
+      }
+      if (id.startsWith("ntem.aur:")) return searchAur(id.slice("ntem.aur:".length));
       if (id === "ntem.windows") return openView("windows", "");
       if (id === "ntem.emoji") return openView("emoji", "");
       if (id.startsWith("ntem.files:")) return openView("files", id.slice("ntem.files:".length));
@@ -500,7 +552,7 @@ export default function Launcher({
   function moreActions(item: ResultItem): Action[] {
     const { kind } = item;
     if ("Application" in kind) {
-      const { exec, actions: ways } = kind.Application;
+      const { exec, id, actions: ways } = kind.Application;
       const { pinnedApps } = settings;
       const pinned = pinnedApps.includes(exec);
       return [
@@ -520,6 +572,15 @@ export default function Launcher({
                 : [...pinnedApps, exec],
             }),
         },
+        ...(managesPackages
+          ? [
+              {
+                label: "Uninstall",
+                icon: "delete" as const,
+                run: async () => openView("uninstall", await api.packageOfApp(id)),
+              },
+            ]
+          : []),
       ];
     }
     if ("File" in kind) {
@@ -687,6 +748,11 @@ export default function Launcher({
       if (index >= found.contentsAt) return "Inside files";
       return found.query.trim() ? "Names" : "Recent files";
     }
+    if (found?.view === "packages" || found?.view === "uninstall") {
+      return !found.query.trim() && "Package" in item.kind && item.kind.Package.task === "remove"
+        ? "Installed"
+        : "";
+    }
     if (home) {
       if (commandId(item).startsWith("ntem.")) return "Ntem";
       const pinned =
@@ -748,6 +814,7 @@ export default function Launcher({
               const text = event.target.value;
               // "file report" typed in the main search goes straight there.
               for (const [name, { typed }] of Object.entries(VIEWS)) {
+                if ((name === "packages" || name === "uninstall") && !managesPackages) continue;
                 const match = view === "root" && typed.exec(text);
                 if (match) return openView(name as View, match[1]);
               }
