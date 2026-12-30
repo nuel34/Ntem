@@ -15,6 +15,7 @@ const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.clipboard": "clipboard",
   "ntem.snippets": "snippet",
   "ntem.settings": "settings",
+  "ntem.quit": "power",
   "system.lock": "lock",
   "system.sleep": "moon",
   "system.reboot": "restart",
@@ -83,7 +84,7 @@ function describe({ kind }: ResultItem): Description {
   return {
     icon: COMMAND_ICONS[id.split(":")[0]] ?? "app",
     label: own ? "Ntem" : "System",
-    action: id === "ntem.files-on" ? "Turn on" : own ? "Open" : "Run",
+    action: id === "ntem.files-on" ? "Turn on" : id === "ntem.quit" ? "Quit" : own ? "Open" : "Run",
   };
 }
 
@@ -465,6 +466,7 @@ export default function Launcher({
       if (id === "ntem.wifi") return openView("wifi", "");
       if (id === "ntem.bluetooth") return openView("bluetooth", "");
       if (id === "ntem.settings") return onOpenSettings();
+      if (id === "ntem.quit") return void api.quit();
       if (id === "ntem.files") return openView("files", "");
       if (id === "ntem.windows") return openView("windows", "");
       if (id === "ntem.emoji") return openView("emoji", "");
@@ -488,12 +490,19 @@ export default function Launcher({
   );
 
   /** What else can be done with a result, besides what Enter does. */
-  function moreActions({ kind }: ResultItem): Action[] {
+  function moreActions(item: ResultItem): Action[] {
+    const { kind } = item;
     if ("Application" in kind) {
-      const { exec } = kind.Application;
+      const { exec, actions: ways } = kind.Application;
       const { pinnedApps } = settings;
       const pinned = pinnedApps.includes(exec);
       return [
+        ...ways.map(({ name }, index): Action => ({
+          label: name,
+          icon: "app",
+          closes: true,
+          run: () => api.launch(item, index),
+        })),
         {
           label: pinned ? "Unpin" : "Pin to the top",
           icon: "pin",
@@ -756,7 +765,7 @@ export default function Launcher({
               <div
                 aria-selected={index === selectedAction}
                 className="result"
-                key={action.label}
+                key={`${index}-${action.label}`}
                 onClick={() => {
                   setSelectedAction(index);
                   void runAction(action);

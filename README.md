@@ -25,7 +25,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - ⏻ Shutdown
   - 🔒 Lock Screen
 - **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
-- **System Tray** — access Ntem from a desktop StatusNotifier/AppIndicator tray menu; on X11, closing the launcher hides it to the tray when available. On Wayland, closing exits Ntem because the window backend cannot reliably hide and restore windows.
+- **System Tray** — access Ntem from a desktop StatusNotifier/AppIndicator tray menu; closing the window only hides it, so clipboard history and the shortcut go on. To end Ntem, choose Quit in the tray menu or type `quit ntem`.
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
 - **Extensions** — add results from your own programs, in any language. See [Writing a Ntem extension](docs/extensions.md).
@@ -33,7 +33,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter to restore a saved item to the clipboard. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
-- **More actions** — press `Tab` on a result to pin an app, show a file in its folder, copy its path, or delete a copied item.
+- **More actions** — press `Tab` on a result to open an app another way (such as Chrome’s “New Incognito Window”), pin it, show a file in its folder, copy its path, or delete a copied item.
 
 ---
 
@@ -133,6 +133,7 @@ Ntem/
 │   └── src/styles.css
 ├── ntem/               # Binary crate — entry point
 │   ├── src/main.rs      # Tauri host and UI commands
+│   ├── src/launch.rs    # Starts apps apart from Ntem, so they outlive it
 │   ├── src/instance.rs  # Single running copy and `ntem --toggle`
 │   └── tauri.conf.json
 ├── ntem-core/          # Rust library — launcher engine, search, commands
@@ -140,6 +141,7 @@ Ntem/
 │       ├── lib.rs
 │       ├── app_index.rs        # XDG .desktop file indexer
 │       ├── calculator.rs      # Inline arithmetic evaluation
+│       ├── desktop_exec.rs     # Reads the start command of an app
 │       ├── command_palette.rs  # Built-in system commands
 │       ├── file_search.rs      # In-memory file name search
 │       └── system_control.rs  # Brightness and volume controls
@@ -179,7 +181,7 @@ Ntem/
 - [x] **Calculator** — inline arithmetic evaluation in the search results
 - [x] **Web shortcuts** — `g <query>` opens Google, `yt <query>` opens YouTube, etc.
 - [x] **Frecency ranking** — weight results by frequency + recency of launches
-- [x] **System tray integration** — tray menu to show Ntem or quit; on X11, window close hides to tray when available
+- [x] **System tray integration** — tray menu to show Ntem or quit; closing the window only hides it
 - [x] **Brightness and volume controls** — set display brightness and audio volume from launcher search
 - [x] **XDG portal global shortcuts** — integrate with desktop shortcut portals where supported, reducing direct `/dev/input` access requirements
 

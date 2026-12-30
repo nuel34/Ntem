@@ -4,6 +4,7 @@ pub mod app_index;
 pub mod calculator;
 pub mod command_palette;
 pub mod currencies;
+pub mod desktop_exec;
 pub mod emoji;
 pub mod exchange_rates;
 pub mod units;
@@ -27,6 +28,12 @@ pub struct ResultItem {
     pub kind: ResultKind,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AppAction {
+    pub name: String,
+    pub exec: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum ResultKind {
     Application {
@@ -37,6 +44,12 @@ pub enum ResultKind {
         /// Other words that find the app, such as "browser".
         #[serde(default)]
         keywords: Vec<String>,
+        /// The name of its desktop file, such as "org.gnome.Papers".
+        #[serde(default)]
+        id: String,
+        /// Other ways to open it, such as a private window.
+        #[serde(default)]
+        actions: Vec<AppAction>,
     },
     File {
         path: std::path::PathBuf,
