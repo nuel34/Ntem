@@ -1,5 +1,17 @@
 A keyboard launcher for Linux: apps, files, clipboard history, snippets, sums and web searches.
 
+## New in 0.5.0
+
+- **Pasting:** Enter puts a copied item, emoji or snippet where you were typing, on Hyprland, Sway and X11.
+  `Tab` offers to only copy, and Settings can turn it off.
+- **More ways to open an app:** press `Tab` on it for what it offers, such as a private window.
+- Apps opened from Ntem stay open when Ntem stops or restarts.
+- Closing the window on Wayland hides Ntem instead of ending it. Type `quit ntem` to end it.
+- On X11, what you copy from Ntem no longer disappears without a clipboard manager.
+- Some apps got a leftover code such as `%u` in their start command. They no longer do.
+
+## Install
+
 | System | File | Install |
 |---|---|---|
 | Debian 13 | `…debian13_amd64.deb` | `sudo apt install ./<file>` |

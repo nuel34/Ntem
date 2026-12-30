@@ -220,6 +220,10 @@ fn on_x11(shift: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        os::unix::fs::PermissionsExt,
+        process::{Command, Stdio},
+    };
 
     #[test]
     fn knows_terminals_by_their_names() {
@@ -253,8 +257,10 @@ mod tests {
     fn a_terminal_showing_a_program_is_still_a_terminal() {
         let folder = std::env::temp_dir().join(format!("ntem-paste-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        std::os::unix::fs::symlink("/bin/sleep", folder.join("foot")).unwrap();
-        let mut foot = std::process::Command::new(folder.join("foot")).arg("30").spawn().unwrap();
+        let program = folder.join("foot");
+        std::fs::write(&program, "#!/bin/sh\nread -r _\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut foot = Command::new(program).stdin(Stdio::piped()).spawn().unwrap();
         let window = |pid| ActiveWindow { app: "org.example.notes".into(), pid };
         // The system gives a program its name a moment after it starts.
         let found = (0..100).any(|_| {
