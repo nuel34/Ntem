@@ -1,5 +1,12 @@
 A keyboard launcher for Linux: apps, files, clipboard history, snippets, sums and web searches.
 
+## New in 0.6.1
+
+Security fixes, so updating is recommended:
+
+- An outside library Ntem is built with, `cookie`, had a known weakness and is updated.
+- Ntem's window can now only load its own code and pictures, as a second line of defence.
+
 ## New in 0.6.0
 
 - **Install, uninstall and update software** with your system's own package manager. Each has a list of
