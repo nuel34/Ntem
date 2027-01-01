@@ -51,6 +51,8 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
 - **Extensions** — install more from a list in Settings, such as Docker, GitHub and stopping a frozen program, or write your own in any language. See [Writing a Ntem extension](docs/extensions.md).
+- **Script commands** — put a small script of your own in a folder and it shows up in the search, with its output in Ntem, in a notification or in a terminal. Made the same way as Raycast's, so many of those work too. See [Script commands](docs/scripts.md).
+- **Music** — pick “Music” or type `music ` to see what plays in music apps, video players and browsers, and pause or skip it. “Play or pause”, “Next track” and “Previous track” work from the main search, and can have a keyboard shortcut. Works with everything that supports MPRIS, as most players do.
 - **Themes** — light, dark, or matching the desktop. On Omarchy, Ntem takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **New versions** — Ntem asks GitHub at most once a day whether a newer version is out, and says so at the bottom of its window and in Settings. It only links to the download page; nothing is downloaded or installed. You can turn this off on the welcome screen or in Settings.
@@ -205,6 +207,8 @@ Ntem/
 ├── ntem/               # Binary crate — entry point
 │   ├── src/main.rs      # Tauri host and UI commands
 │   ├── src/launch.rs    # Starts apps apart from Ntem, so they outlive it
+│   ├── src/media.rs     # Music and video players, over D-Bus
+│   ├── src/script_runs.rs # Runs script commands
 │   ├── src/paste.rs     # Presses the keys that paste
 │   ├── src/instance.rs  # Single running copy and `ntem --toggle`
 │   └── tauri.conf.json
@@ -215,6 +219,7 @@ Ntem/
 │       ├── calculator.rs      # Inline arithmetic evaluation
 │       ├── desktop_exec.rs     # Reads the start command of an app
 │       ├── command_palette.rs  # Built-in system commands
+│       ├── scripts.rs          # Reads script commands
 │       ├── updates.rs          # Lists software with a newer version
 │       ├── packages.rs         # Finds, installs and removes software
 │       ├── file_search.rs      # In-memory file name search

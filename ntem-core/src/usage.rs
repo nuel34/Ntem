@@ -124,6 +124,7 @@ fn key(kind: &ResultKind) -> Option<String> {
     match kind {
         ResultKind::Application { exec, .. } => Some(format!("app:{exec}")),
         ResultKind::Command { id } => Some(format!("command:{id}")),
+        ResultKind::Script { id, .. } => Some(id.clone()),
         ResultKind::File { path, .. } => Some(format!("file:{}", path.display())),
         ResultKind::Emoji { text } => Some(format!("emoji:{text}")),
         _ => None,

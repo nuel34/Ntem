@@ -7,8 +7,9 @@
 
 use gio::{glib::Variant, prelude::*};
 use std::{
+    ffi::OsStr,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -17,37 +18,65 @@ use std::{
 /// Holds the program back until it has been moved, so that nothing it starts is
 /// left behind. It also goes ahead if Ntem ends before saying so.
 const WAIT_THEN_RUN: &str = r#"read -r _; exec "$@" </dev/null"#;
+/// The same with what goes wrong among the rest of the output.
+const WAIT_THEN_RUN_TOGETHER: &str = r#"read -r _; exec "$@" </dev/null 2>&1"#;
 const MOVE_TIME: Duration = Duration::from_secs(1);
 
 /// Starts `command`, whose arguments and folder are kept. `id` names the app,
 /// as its desktop file does.
 pub fn start(id: &str, command: &Command) -> Result<(), String> {
+    let mut waiting = held_back(command, WAIT_THEN_RUN)?;
+    let child = let_go(id, command, waiting.stdout(Stdio::null()).stderr(Stdio::null()))?;
+    reap_when_done(child);
+    Ok(())
+}
+
+/// The same for a program whose output is of interest. It looks for programs in
+/// `path`, and is a process group of its own, to stop it with all it started.
+/// `together` puts what it prints and what goes wrong in one output.
+pub fn start_with_output(
+    id: &str,
+    command: &Command,
+    path: &OsStr,
+    together: bool,
+) -> Result<Child, String> {
+    let mut waiting = held_back(command, if together { WAIT_THEN_RUN_TOGETHER } else { WAIT_THEN_RUN })?;
+    waiting
+        .env("PATH", path)
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(if together { Stdio::null() } else { Stdio::piped() });
+    let_go(id, command, &mut waiting)
+}
+
+fn held_back(command: &Command, how: &str) -> Result<Command, String> {
     let program = command.get_program();
     if !can_run(program.as_ref(), command.get_current_dir()) {
         return Err(format!("{} is not installed", program.to_string_lossy()));
     }
     let mut waiting = Command::new("/bin/sh");
     waiting
-        .args(["-c", WAIT_THEN_RUN, "ntem"])
+        .args(["-c", how, "ntem"])
         .arg(program)
         .args(command.get_args())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdin(Stdio::piped());
     if let Some(folder) = command.get_current_dir() {
         waiting.current_dir(folder);
     }
-    let mut child = waiting
-        .spawn()
-        .map_err(|error| format!("Could not start {}: {error}", program.to_string_lossy()))?;
+    Ok(waiting)
+}
+
+fn let_go(id: &str, command: &Command, waiting: &mut Command) -> Result<Child, String> {
+    let mut child = waiting.spawn().map_err(|error| {
+        format!("Could not start {}: {error}", command.get_program().to_string_lossy())
+    })?;
     if let Err(error) = move_to_own_scope(id, child.id()) {
         tracing::info!(%error, "This app will count as part of Ntem");
     }
     if let Some(mut input) = child.stdin.take() {
         let _ = input.write_all(b"\n");
     }
-    reap_when_done(child);
-    Ok(())
+    Ok(child)
 }
 
 /// Waits for a program in the background. Without this, every closed app stays

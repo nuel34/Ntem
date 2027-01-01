@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { api, canSetShortcuts, type ResultItem } from "../api";
 import { Switch, type SettingsProps } from "../controls";
-import { COMMAND_ICONS, commandId, ResultIcon, settingsId } from "../items";
+import { iconOf, ResultIcon, settingsId } from "../items";
 import { formatHotkey, readHotkey } from "../settings";
 
 type Filter = "all" | "commands" | "apps" | "changed";
@@ -140,7 +140,7 @@ export default function ShortcutsPage(props: SettingsProps & { items: ResultItem
           const off = hidden.includes(id);
           return (
             <div className={off ? "item off" : "item"} key={id}>
-              <ResultIcon fallback={COMMAND_ICONS[commandId(item)] ?? "app"} item={item} />
+              <ResultIcon fallback={iconOf(item)} item={item} />
               <span className="item-name">{item.title}</span>
               <AliasField
                 name={item.title}

@@ -15,6 +15,7 @@ pub mod file_search;
 pub mod new_version;
 pub mod packages;
 pub mod rank;
+pub mod scripts;
 pub mod snippets;
 pub mod system_control;
 pub mod terminal;
@@ -110,6 +111,17 @@ pub enum ResultKind {
         action: extensions::ExtensionAction,
     },
     Snippet { id: u64, keyword: String, content: String },
+    Script {
+        id: String,
+        mode: scripts::Mode,
+        /// An emoji, or the full path of a picture.
+        icon: Option<String>,
+        /// Whether to ask before it runs.
+        confirm: bool,
+        arguments: Vec<scripts::Argument>,
+    },
+    /// Something that plays music or video, and what it plays.
+    Player { id: String, name: String, state: PlayerState },
 }
 
 #[derive(
@@ -124,6 +136,17 @@ pub enum WifiState {
     Secured,
     /// Needs an account, as at a university or office.
     Enterprise,
+}
+
+/// In the order in which they are listed.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayerState {
+    Playing,
+    Paused,
+    Stopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

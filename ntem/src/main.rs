@@ -7,8 +7,10 @@ mod desktop;
 mod instance;
 mod job_root;
 mod launch;
+mod media;
 mod package_job;
 mod paste;
+mod script_runs;
 mod secret_clipboard;
 mod wifi;
 mod windows;
@@ -20,6 +22,7 @@ use arboard::{Clipboard, ImageData};
 use clipboard_events::ClipboardEvents;
 use clipboard_history::{ClipboardContent, ClipboardEntry, ClipboardHistoryStore};
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
+use script_runs::Runs;
 use settings::{AppSettings, SettingsStore};
 use std::{
     borrow::Cow,
@@ -47,6 +50,7 @@ use ntem_core::{
     packages::{self, Catalogue},
     updates::Updates,
     rank::Ranker,
+    scripts::{self, Mode, Script},
     snippets::{Snippet, SnippetStore},
     terminal, units,
     usage::UsageStore,
@@ -58,6 +62,7 @@ use ntem_core::{
 const EXTENSION_TIMEOUT: Duration = Duration::from_secs(3);
 /// Extensions wait for a pause in typing, so they don't start for every letter.
 const TYPING_PAUSE: Duration = Duration::from_millis(120);
+const PLAYER_TIME: Duration = Duration::from_millis(150);
 /// How long the list of files may be out of date before it is read again.
 const FILES_MAX_AGE: Duration = Duration::from_secs(120);
 const CLIPBOARD_SETTLE: Duration = Duration::from_millis(60);
@@ -73,6 +78,7 @@ struct LauncherIndex {
     /// Goes up with every file search, so that older ones stop reading.
     file_searches: AtomicUsize,
     extensions: RwLock<extensions::Loaded>,
+    scripts: RwLock<scripts::Loaded>,
     /// The list as it was last shown, so that what was shown is what gets installed.
     /// Kept locked while installing, so that two at once can't get in each other's way.
     extension_list: Mutex<Vec<ListedExtension>>,
@@ -104,11 +110,14 @@ fn refresh_index(app: &tauri::AppHandle) {
         if let Ok(folder) = extensions_folder(&app) {
             read_extensions(&index, &folder);
         }
-        let search_files = app
-            .state::<SettingsStore>()
-            .get()
-            .is_ok_and(|settings| settings.search_files);
-        refresh_files(&index, search_files);
+        if let Ok(folder) = scripts_folder(&app) {
+            read_scripts(&index, &folder);
+        }
+        let settings = app.state::<SettingsStore>().get();
+        if let Ok(settings) = &settings {
+            script_runs::refresh_lines(&app, &settings.hidden);
+        }
+        refresh_files(&index, settings.is_ok_and(|settings| settings.search_files));
         index.refreshing.store(false, Ordering::Release);
     });
 }
@@ -119,6 +128,16 @@ fn read_extensions(index: &LauncherIndex, folder: &Path) {
         tracing::warn!(id, reason, "Extension not loaded");
     }
     if let Ok(mut current) = index.extensions.write() {
+        *current = loaded;
+    }
+}
+
+fn read_scripts(index: &LauncherIndex, folder: &Path) {
+    let loaded = scripts::load(folder);
+    for (name, reason) in &loaded.problems {
+        tracing::warn!(name, reason, "Script not loaded");
+    }
+    if let Ok(mut current) = index.scripts.write() {
         *current = loaded;
     }
 }
@@ -152,6 +171,34 @@ fn extensions_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map(|dir| dir.join("extensions"))
         .map_err(|error| error.to_string())
+}
+
+fn scripts_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("scripts"))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+fn open_scripts_folder(app: tauri::AppHandle) -> Result<(), String> {
+    let folder = scripts_folder(&app)?;
+    std::fs::create_dir_all(&folder)
+        .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
+    open_with_desktop(folder)
+}
+
+/// The scripts as they are to be listed, with what the inline ones said last.
+fn script_results(index: &LauncherIndex, runs: &Runs) -> Result<Vec<(Script, ResultItem)>, String> {
+    let loaded = index
+        .scripts
+        .read()
+        .map_err(|_| "Script lock was poisoned".to_string())?;
+    Ok(loaded
+        .scripts
+        .iter()
+        .map(|script| (script.clone(), script.result(runs.line(&script.id).as_deref())))
+        .collect())
 }
 
 #[tauri::command]
@@ -386,10 +433,12 @@ fn snippet_to_result(snippet: Snippet) -> ResultItem {
     }
 }
 
-/// The ID of an app or a command, which are what settings can be about.
+/// The ID of an app, a command or a script, which are what settings can be about.
 fn id_of(item: &ResultItem) -> Option<&String> {
     match &item.kind {
-        ResultKind::Application { id, .. } | ResultKind::Command { id } => Some(id),
+        ResultKind::Application { id, .. }
+        | ResultKind::Command { id }
+        | ResultKind::Script { id, .. } => Some(id),
         _ => None,
     }
 }
@@ -398,20 +447,31 @@ fn is_hidden(settings: &AppSettings, item: &ResultItem) -> bool {
     id_of(item).is_some_and(|id| settings.hidden.contains(id))
 }
 
-/// Every command and app, for the list in Settings.
+/// Every command, script and app, for the list in Settings.
 #[tauri::command(async)]
-fn list_items(index: State<'_, LauncherIndex>) -> Result<Vec<ResultItem>, String> {
+fn list_items(
+    index: State<'_, LauncherIndex>,
+    runs: State<'_, Runs>,
+) -> Result<Vec<ResultItem>, String> {
+    let scripts = script_results(&index, &runs)?;
     let applications = index
         .applications
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
-    Ok(index.commands.iter().chain(applications.iter()).cloned().collect())
+    Ok(index
+        .commands
+        .iter()
+        .chain(scripts.iter().map(|(_, item)| item))
+        .chain(applications.iter())
+        .cloned()
+        .collect())
 }
 
 /// What the launcher shows before anything is typed: pinned apps, recently
-/// used ones, then Ntem's own commands.
+/// used ones, scripts that show a line, then Ntem's own commands.
 fn home_results(
     index: &LauncherIndex,
+    runs: &Runs,
     usage: &UsageStore,
     settings: &AppSettings,
 ) -> Result<Vec<ResultItem>, String> {
@@ -419,6 +479,9 @@ fn home_results(
         .applications
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
+    let scripts = script_results(index, runs)?;
+    let (inline, others): (Vec<_>, Vec<_>) =
+        scripts.iter().partition(|(script, _)| script.mode == Mode::Inline);
     let pinned = &settings.pinned_apps;
     let is_shown = |item: &&ResultItem| !is_hidden(settings, item);
     let is_own = |item: &&ResultItem| {
@@ -439,6 +502,7 @@ fn home_results(
         .iter()
         .filter(is_shown)
         .filter(|item| pin_of(item).is_none())
+        .chain(others.iter().map(|(_, item)| item).filter(is_shown))
         .map(|item| (usage.score(&item.kind), item))
         .filter(|(score, _)| *score > 0.0)
         .collect();
@@ -447,6 +511,7 @@ fn home_results(
         .into_iter()
         .map(|(_, item)| item)
         .chain(recent.into_iter().take(5).map(|(_, item)| item))
+        .chain(inline.iter().map(|(_, item)| item).filter(is_shown))
         .chain(index.commands.iter().filter(is_own).filter(is_shown))
         .cloned()
         .collect())
@@ -723,6 +788,17 @@ fn matching(items: Vec<ResultItem>, query: &str) -> Vec<ResultItem> {
 }
 
 #[tauri::command(async)]
+fn search_music(query: String) -> Result<Vec<ResultItem>, String> {
+    Ok(matching(media::list()?, &query))
+}
+
+/// `what` is `toggle`, `next`, `previous` or `show`.
+#[tauri::command(async)]
+fn control_player(player: String, what: String) -> Result<(), String> {
+    media::control(Some(&player), &what)
+}
+
+#[tauri::command(async)]
 fn search_wifi(query: String) -> Result<Vec<ResultItem>, String> {
     Ok(matching(wifi::list()?, &query))
 }
@@ -775,11 +851,12 @@ fn search_results(
     settings: State<'_, SettingsStore>,
     snippets: State<'_, SnippetStore>,
     usage: State<'_, UsageStore>,
+    runs: State<'_, Runs>,
 ) -> Result<Vec<ResultItem>, String> {
     let query = query.trim();
     let settings = settings.get()?;
     if query.is_empty() {
-        return home_results(&index, &usage, &settings);
+        return home_results(&index, &runs, &usage, &settings);
     }
     if let Ok(mut latest) = index.latest_query.lock() {
         *latest = query.to_string();
@@ -907,9 +984,15 @@ fn search_results(
         .applications
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
+    let scripts = script_results(&index, &runs)?;
+    let script_keywords = |id: &str| {
+        let script = scripts.iter().find(|(script, _)| script.id == id);
+        script.map_or(&[][..], |(script, _)| script.keywords.as_slice())
+    };
     let mut matches: Vec<_> = applications
         .iter()
         .chain(index.commands.iter())
+        .chain(scripts.iter().map(|(_, item)| item))
         .filter(|item| !is_hidden(&settings, item))
         .filter_map(|item| {
             let used = usage.score(&item.kind);
@@ -923,6 +1006,9 @@ fn search_results(
                         .map(|word| word.to_string())
                         .collect();
                     ranker.score(&item.title, &keywords, used)
+                }
+                ResultKind::Script { id, .. } => {
+                    ranker.score(&item.title, script_keywords(id), used)
                 }
                 _ => None,
             };
@@ -947,6 +1033,7 @@ fn search_results(
     }));
     matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     results.extend(matches.into_iter().take(12).map(|(_, item)| item.clone()));
+    say_what_plays(&mut results);
 
     if results.is_empty() {
         results.extend(
@@ -975,6 +1062,22 @@ fn search_results(
         });
     }
     Ok(results)
+}
+
+/// Names the song that the music commands are about. The players are asked only
+/// if such a command was found, and one that hangs does not hold up the search.
+fn say_what_plays(results: &mut [ResultItem]) {
+    let is_about_music =
+        |item: &&mut ResultItem| matches!(&item.kind, ResultKind::Command { id } if id.starts_with("media."));
+    let mut commands = results.iter_mut().filter(is_about_music).peekable();
+    if commands.peek().is_none() {
+        return;
+    }
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || answer.send(media::now_playing()));
+    if let Ok(Some(playing)) = answered.recv_timeout(PLAYER_TIME) {
+        commands.for_each(|item| item.subtitle = Some(playing.clone()));
+    }
 }
 
 /// A result that puts `keyword` in the search box, ready for the rest.
@@ -1118,14 +1221,25 @@ fn shortcut_command(item: &str) -> String {
     shortcuts::command(item)
 }
 
-/// Opens an app or a command for its shortcut, or for `ntem --open`. An app
+/// Opens an app, a command or a script for its shortcut, or for `ntem --open`. An app
 /// that is open already comes to the front instead.
 fn open_by_id(app: &tauri::AppHandle, id: &str) {
     let index = app.state::<LauncherIndex>();
-    let is_it = |item: &&ResultItem| match &item.kind {
-        ResultKind::Application { id: other, .. } | ResultKind::Command { id: other } => other == id,
-        _ => false,
-    };
+    if id.starts_with("script:") {
+        // Ntem may have just started, and not have read them yet.
+        if index.scripts.read().is_ok_and(|loaded| loaded.scripts.is_empty()) {
+            if let Ok(folder) = scripts_folder(app) {
+                read_scripts(&index, &folder);
+            }
+        }
+        let script = index.scripts.read().ok().and_then(|loaded| {
+            loaded.scripts.iter().find(|script| script.id == id).cloned()
+        });
+        if let Some(script) = script {
+            return open_script(app, script);
+        }
+    }
+    let is_it = |item: &&ResultItem| id_of(item).is_some_and(|other| other == id);
     let item = index.commands.iter().find(is_it).cloned().or_else(|| {
         let applications = index.applications.read().ok()?;
         let found = applications.iter().find(is_it).cloned();
@@ -1137,14 +1251,9 @@ fn open_by_id(app: &tauri::AppHandle, id: &str) {
         return;
     };
     // The window shows Ntem's own screens, and asks before a restart.
-    let in_window = matches!(&item.kind, ResultKind::Command { id } if !["system.lock", "system.sleep"].contains(&id.as_str()));
+    let in_window = matches!(&item.kind, ResultKind::Command { id } if !["system.lock", "system.sleep"].contains(&id.as_str()) && !id.starts_with("media."));
     if in_window {
-        let app = app.clone();
-        let _ = app.clone().run_on_main_thread(move || {
-            system_tray::show_window(&app);
-            let _ = app.emit("ntem://open", item);
-        });
-        return;
+        return open_in_window(app, item);
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1154,7 +1263,28 @@ fn open_by_id(app: &tauri::AppHandle, id: &str) {
         let title = item.title.clone();
         let result = launch_result(app.clone(), item, None, None, app.state(), app.state(), app.state()).await;
         if let Err(error) = result {
-            package_job::notify(&format!("Could not open {title}"), &error);
+            package_job::notify(&format!("“{title}” did not work"), &error);
+        }
+    });
+}
+
+fn open_in_window(app: &tauri::AppHandle, item: ResultItem) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        system_tray::show_window(&app);
+        let _ = app.emit("ntem://open", item);
+    });
+}
+
+/// The window is needed only to ask something first or to show what it says.
+fn open_script(app: &tauri::AppHandle, script: Script) {
+    if !script.runs_by_itself() || !matches!(script.mode, Mode::Silent | Mode::Terminal) {
+        return open_in_window(app, script.result(None));
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = script_runs::run_in_background(&app, &script, &[]) {
+            package_job::notify(&format!("“{}” did not work", script.title), &error);
         }
     });
 }
@@ -1304,6 +1434,14 @@ async fn open_result(
                 launch::start(&id, &command)
             }
         },
+        ResultKind::Script { .. } | ResultKind::Player { .. } => {
+            Err("Scripts and players have commands of their own".to_string())
+        }
+        ResultKind::Command { id } if id.starts_with("media.") => {
+            tauri::async_runtime::spawn_blocking(move || media::control(None, &id["media.".len()..]))
+                .await
+                .map_err(|error| format!("Music task failed: {error}"))?
+        }
         ResultKind::Command { id } => command_palette::run_command(&id).map(launch::reap_when_done),
         ResultKind::Calculation { value, .. } => {
             copy_text(calculator::format_result(value)).await
@@ -1543,12 +1681,14 @@ fn main() {
             files_read_at: Mutex::default(),
             file_searches: AtomicUsize::new(0),
             extensions: RwLock::default(),
+            scripts: RwLock::default(),
             extension_list: Mutex::default(),
             latest_query: Mutex::default(),
             packages: Mutex::default(),
             updates: Mutex::default(),
             refreshing: AtomicBool::new(false),
         })
+        .manage(Runs::default())
         .setup(move |app| {
             let settings_path = app.path().app_config_dir()?.join("settings.json");
             let settings_store =
@@ -1661,6 +1801,11 @@ fn main() {
             desktop::set_autostart,
             list_extensions,
             open_extensions_folder,
+            script_runs::list_scripts,
+            script_runs::run_script,
+            script_runs::show_script,
+            script_runs::stop_script,
+            open_scripts_folder,
             fetch_extension_list,
             install_extension,
             remove_extension,
@@ -1685,6 +1830,8 @@ fn main() {
             plan_package,
             change_package,
             search_windows,
+            search_music,
+            control_player,
             search_wifi,
             search_bluetooth,
             rescan_wifi,

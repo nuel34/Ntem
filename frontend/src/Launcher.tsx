@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, canManagePackages, canPaste, canSetShortcuts, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
 import { COMMAND_ICONS, commandId, ResultIcon, settingsId } from "./items";
+import ScriptScreen from "./ScriptScreen";
 import { formatHotkey, readHotkey, type AppSettings, type Shortcut } from "./settings";
 
 
@@ -17,6 +18,11 @@ const NEEDS_CONFIRMATION: Record<string, string> = {
 function questionFor(item: ResultItem) {
   if ("Wifi" in item.kind && item.kind.Wifi.state === "connected") {
     return "Press Enter again to disconnect";
+  }
+  if ("Script" in item.kind) {
+    // One with something to fill in asks after that.
+    const { confirm, arguments: fields } = item.kind.Script;
+    return confirm && fields.length === 0 ? "Press Enter again to run it" : undefined;
   }
   return NEEDS_CONFIRMATION[commandId(item)];
 }
@@ -72,12 +78,16 @@ function describe({ kind }: ResultItem): Description {
     const brightness = kind.SystemControl.action.control === "Brightness";
     return { icon: brightness ? "sun" : "volume", label: "System", action: "Apply" };
   }
+  if ("Script" in kind) return { icon: "terminal", label: "Script", action: "Run" };
+  if ("Player" in kind) {
+    return { icon: "music", label: "", action: kind.Player.state === "playing" ? "Pause" : "Play" };
+  }
   const id = kind.Command.id;
   if (id.startsWith("type:")) return { icon: "keyboard", label: "Keyword", action: "Use" };
   const own = id.startsWith("ntem.");
   return {
     icon: COMMAND_ICONS[id.split(":")[0]] ?? "app",
-    label: own ? "Ntem" : "System",
+    label: own ? "Ntem" : id.startsWith("media.") ? "Music" : "System",
     action: id === "ntem.files-on" ? "Turn on" : id === "ntem.quit" ? "Quit" : own ? "Open" : "Run",
   };
 }
@@ -132,7 +142,7 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
   );
 }
 
-type View = "root" | "files" | "packages" | "uninstall" | "updates" | "windows" | "emoji" | "wifi" | "bluetooth" | "about";
+type View = "root" | "files" | "packages" | "uninstall" | "updates" | "windows" | "music" | "emoji" | "wifi" | "bluetooth" | "about";
 
 const VIEWS: Record<
   Exclude<View, "root">,
@@ -173,6 +183,12 @@ const VIEWS: Record<
     placeholder: "Switch to an open window",
     empty: "No other windows are open.",
     search: api.searchWindows,
+  },
+  music: {
+    typed: /^music\s(.*)$/i,
+    placeholder: "Search what is playing",
+    empty: "Nothing is playing. Start something in a music app or a browser.",
+    search: api.searchMusic,
   },
   emoji: {
     typed: /^emojis?\s(.*)$/i,
@@ -217,6 +233,16 @@ const lookUp = (view: View, query: string) =>
 /** What Enter copies in order to be pasted somewhere. */
 const isForPasting = ({ kind }: ResultItem) =>
   "ClipboardHistory" in kind || "Emoji" in kind || "Snippet" in kind;
+
+/** Whether two lists mean the same thing by these, though its text may have changed. */
+function isSame(left: ResultItem, right?: ResultItem) {
+  if (!right) return false;
+  if ("Player" in left.kind) {
+    return "Player" in right.kind && left.kind.Player.id === right.kind.Player.id;
+  }
+  const id = settingsId(left);
+  return id ? id === settingsId(right) : left.title === right.title;
+}
 
 const pathOf = ({ kind }: ResultItem) => ("File" in kind ? kind.File.path : "");
 
@@ -308,6 +334,11 @@ export default function Launcher({
   useEffect(() => void canSetShortcuts().then(setSetsShortcuts), []);
   // What is being done right now, such as connecting.
   const [busy, setBusy] = useState("");
+  // What the last script said.
+  const [notice, setNotice] = useState("");
+  // The script that has the screen to itself, to fill something in or to read.
+  const [script, setScript] = useState<ResultItem | null>(null);
+  const keepsPlace = useRef(false);
   const [scanning, setScanning] = useState(false);
   // The network whose password is being typed.
   const [joining, setJoining] = useState<string | null>(null);
@@ -335,11 +366,19 @@ export default function Launcher({
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
+  // Scripts that show a line have run again.
+  useEffect(() => {
+    const stop = listen("ntem://refresh", () => {
+      keepsPlace.current = true;
+      setShown((count) => count + 1);
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLInputElement>(null);
   const panelOpen = actions !== null || recording !== null;
   // The keyboard goes to the panel, and back to the search once it closes.
-  useEffect(() => (panelRef.current ?? inputRef.current)?.focus(), [panelOpen]);
+  useEffect(() => (panelRef.current ?? inputRef.current)?.focus(), [panelOpen, script]);
   const listRef = useRef<HTMLDivElement>(null);
   const panelListRef = useRef<HTMLDivElement>(null);
   // Finding updates takes seconds, in which the last list has no place here.
@@ -382,12 +421,11 @@ export default function Launcher({
             if (cancelled) return;
             const before = latest.current;
             const refreshed =
-              (view === "wifi" || view === "bluetooth" || view === "updates") &&
+              (keepsPlace.current || ["wifi", "bluetooth", "updates", "music"].includes(view)) &&
               before.found?.view === view &&
               before.found.query === query;
-            const place = refreshed
-              ? next.findIndex((item) => item.title === before.current?.title)
-              : -1;
+            keepsPlace.current = false;
+            const place = refreshed ? next.findIndex((item) => isSame(item, before.current)) : -1;
             setFound({ view, query, items: next, contentsAt: next.length });
             setSelected(Math.max(place, 0));
             if (place < 0) {
@@ -472,6 +510,7 @@ export default function Launcher({
     setActions(null);
     setRecording(null);
     setError("");
+    setNotice("");
     setConfirming(false);
     inputRef.current?.focus();
   }
@@ -529,6 +568,42 @@ export default function Launcher({
         await changeConnection(`Connecting to ${title}…`, () => api.connectWifi(title, id, null));
       }
     }
+  }
+
+  /** Runs a script that has all it needs. */
+  async function runScript(item: ResultItem, values: string[]) {
+    if (!("Script" in item.kind)) return;
+    const { id, mode } = item.kind.Script;
+    const leaves = mode === "silent" || mode === "terminal";
+    setError("");
+    setConfirming(false);
+    // This may take long, and something else can be done meanwhile.
+    if (!leaves) setNotice(`Running “${item.title}”…`);
+    try {
+      const line = await api.runScript(id, values);
+      if (leaves) {
+        reset();
+        await getCurrentWindow().hide();
+      } else {
+        setNotice(line ?? "");
+        keepsPlace.current = true;
+        setShown((count) => count + 1);
+      }
+    } catch (reason) {
+      setNotice("");
+      setError(String(reason));
+    }
+  }
+
+  /** Tells a player what to do, and stays here to show it. */
+  async function controlPlayer(id: string, what: "toggle" | "next" | "previous") {
+    setError("");
+    try {
+      await api.controlPlayer(id, what);
+    } catch (reason) {
+      setError(String(reason));
+    }
+    setShown((count) => count + 1);
   }
 
   /** Shows what the AUR has in place of the packages listed now. */
@@ -598,6 +673,7 @@ export default function Launcher({
   /** Back to the main search, with nothing typed. */
   function reset() {
     stopJoining();
+    setScript(null);
     setView("root");
     setTicked([]);
     changeQuery("");
@@ -617,6 +693,13 @@ export default function Launcher({
       if ("Wifi" in item.kind || "Bluetooth" in item.kind || "Switch" in item.kind) {
         return useConnection(item);
       }
+      if ("Player" in item.kind) return controlPlayer(item.kind.Player.id, "toggle");
+      if ("Script" in item.kind) {
+        const { mode, arguments: fields } = item.kind.Script;
+        if (mode !== "fullOutput" && fields.length === 0) return runScript(item, []);
+        setConfirming(false);
+        return setScript(item);
+      }
       const id = commandId(item);
       if (id === "ntem.wifi") return openView("wifi", "");
       if (id === "ntem.bluetooth") return openView("bluetooth", "");
@@ -631,6 +714,7 @@ export default function Launcher({
       }
       if (id.startsWith("ntem.aur:")) return searchAur(id.slice("ntem.aur:".length));
       if (id === "ntem.windows") return openView("windows", "");
+      if (id === "ntem.music") return openView("music", "");
       if (id === "ntem.about") return openView("about", "");
       if (id === "ntem.emoji") return openView("emoji", "");
       if (id.startsWith("ntem.files:")) return openView("files", id.slice("ntem.files:".length));
@@ -658,8 +742,9 @@ export default function Launcher({
     onAsked();
     reset();
     // It then asks, as it would have after typing its name.
-    if (questionFor(asked)) changeQuery(asked.title);
-    else void activate(asked);
+    // A script says something below the list, which the slim bar has none of.
+    if (questionFor(asked) || "Script" in asked.kind) changeQuery(asked.title);
+    if (!questionFor(asked)) void activate(asked);
   }, [asked]);
 
   /** What Enter does, in a word or two. */
@@ -804,6 +889,30 @@ export default function Launcher({
           run: () => api.showInFolder(path),
         },
         { label: "Copy path", icon: "clipboard", closes: true, run: () => api.copy(path) },
+      ];
+    }
+    if ("Player" in kind) {
+      const { id, name } = kind.Player;
+      return [
+        { label: "Next track", icon: "next", run: () => api.controlPlayer(id, "next") },
+        { label: "Previous track", icon: "previous", run: () => api.controlPlayer(id, "previous") },
+        {
+          label: `Show ${name}`,
+          icon: "windows",
+          starts: true,
+          closes: true,
+          run: () => api.controlPlayer(id, "show"),
+        },
+      ];
+    }
+    if ("Script" in kind) {
+      return [
+        {
+          label: "Open the scripts folder",
+          icon: "folder",
+          closes: true,
+          run: api.openScriptsFolder,
+        },
       ];
     }
     if ("Wifi" in kind && kind.Wifi.id) {
@@ -1044,6 +1153,7 @@ export default function Launcher({
     }
     if (home) {
       if (commandId(item).startsWith("ntem.")) return "Ntem";
+      if ("Script" in item.kind && item.kind.Script.mode === "inline") return "Scripts";
       const pinned =
         "Application" in item.kind && settings.pinnedApps.includes(item.kind.Application.exec);
       return pinned ? "Pinned" : "Recent";
@@ -1052,6 +1162,23 @@ export default function Launcher({
   };
   const passwordLabel = change ? "Press Enter to go on" : `Password for ${joining}`;
   const searchesClipboard = view === "root" && /^clipboard\b/i.test(query.trim());
+
+  if (script) {
+    return (
+      <ScriptScreen
+        item={script}
+        onClose={() => setScript(null)}
+        onLeave={async () => {
+          reset();
+          await getCurrentWindow().hide();
+        }}
+        onRun={(values) => {
+          setScript(null);
+          void runScript(script, values);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -1300,6 +1427,7 @@ export default function Launcher({
               !actions &&
               questionFor(current)) ||
             busy ||
+            notice ||
             (scanning && "Looking for networks…") ||
             (!change && progress?.message) ||
             (findsUpdates && !error && "Looking for updates…") ||

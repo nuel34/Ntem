@@ -461,6 +461,70 @@ button.hint:hover {
   background: var(--raised);
 }
 
+/* A script that asks for something, or shows what it prints */
+.script-screen {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.script-screen h1 {
+  color: var(--fg);
+  font-weight: 500;
+}
+.script-output {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 18px;
+  overflow: auto;
+  outline: 0;
+  font: 13px/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+}
+.quiet {
+  color: var(--muted);
+}
+.script-form {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 18px;
+  overflow-y: auto;
+}
+.script-form label,
+.script-form > div {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  font-size: 13px;
+}
+.script-form small {
+  color: var(--muted);
+}
+.script-form input {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  font-size: 14px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.script-form .choice {
+  flex-wrap: wrap;
+}
+.row.script {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
 /* Settings */
 .settings {
   display: grid;

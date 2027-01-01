@@ -8,6 +8,7 @@ const EXAMPLES: Array<[string, string]> = [
   ["A file or folder", "file report"],
   ["A web search", "g cats"],
   ["A sum", "24 * 16"],
+  ["What is playing", "music spotify"],
   ["Volume", "volume 60%"],
   ["Screen brightness", "brightness 40%"],
 ];

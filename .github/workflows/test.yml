@@ -59,3 +59,5 @@ jobs:
         run: env -u WAYLAND_DISPLAY xvfb-run -a cargo test -p ntem --locked -- --ignored --exact shortcuts::tests::opens_changes_and_lets_go_on_x11
       - name: Test the launcher's shortcut with a desktop portal
         run: ntem-hotkey/tests/portal.sh
+      - name: Test the music controls with stand-in players
+        run: ntem/tests/players.sh
