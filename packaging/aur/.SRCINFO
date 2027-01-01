@@ -1,6 +1,6 @@
 pkgbase = ntem-bin
 	pkgdesc = Keyboard launcher for apps, files, clipboard history and web searches
-	pkgver = 0.7.0
+	pkgver = 0.8.0
 	pkgrel = 1
 	url = https://github.com/nuel34/Ntem
 	arch = x86_64
@@ -23,11 +23,11 @@ pkgbase = ntem-bin
 	optdepends = networkmanager: join Wi-Fi networks
 	optdepends = bluez: connect Bluetooth devices
 	optdepends = polkit: install software without a terminal
-	provides = ntem=0.7.0
+	provides = ntem=0.8.0
 	conflicts = ntem
 	options = !debug
 	options = !strip
-	source = https://github.com/nuel34/Ntem/releases/download/v0.7.0/ntem-0.7.0-1-x86_64.pkg.tar.zst
-	sha256sums = 1241f6f6ff8b9485b0c33570d78b959daab5766b11cc9a99a0a713f2f6723c4d
+	source = https://github.com/nuel34/Ntem/releases/download/v0.8.0/ntem-0.8.0-1-x86_64.pkg.tar.zst
+	sha256sums = 921dbf008ea3c19dad4913544586d541f8891b2adb92dc8ad266a7dc66ffa627
 
 pkgname = ntem-bin

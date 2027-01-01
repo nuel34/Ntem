@@ -24,7 +24,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 ## Features
 
 - **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
-- **Window switching** — pick “Switch windows” or type `window ` to go to an open window. Works on Hyprland, Sway and X11; other Wayland desktops, such as GNOME and KDE, do not let apps do this.
+- **Window switching** — pick “Switch windows” or type `window ` to go to an open window. Works on Hyprland, Sway, KDE Plasma 6 and X11; other Wayland desktops, such as GNOME, do not let apps do this.
 - **Installing, uninstalling and updating software** — uses your system's own package manager.
   - **Install packages**, or `install firefox`, searches your system's package lists and marks what you already have.
   - **Uninstall packages**, or `uninstall firefox`, lists what you have. `Ctrl+K` on any app offers “Uninstall” as well.
@@ -62,13 +62,14 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **New versions** — Ntem asks GitHub at most once a day whether a newer version is out, and says so at the bottom of its window and in Settings. It only links to the download page; nothing is downloaded or installed. You can turn this off on the welcome screen or in Settings.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter on the one you want. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
-- **Pasting** — on Hyprland, Sway and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME and KDE, it is copied for you to paste. To only copy, press `Ctrl+K`, or turn off “Paste right away” in Settings.
+- **Pasting** — on Hyprland, Sway, KDE Plasma 6 and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME, it is copied for you to paste. To only copy, press `Ctrl+K`, or turn off “Paste right away” in Settings.
 - **Actions** — press `Ctrl+K` (or `Tab`) on a result for a small panel with everything you can do with it, and type to search it: open an app another way (such as Chrome’s “New Incognito Window”), pin it, give it a keyboard shortcut, show a file in its folder, copy its path, or delete a copied item.
 - **Keyboard shortcuts** — open any app or command from anywhere with keys of your own. Select it, press `Ctrl+K`, choose “Set a keyboard shortcut” and press the keys. They show next to the result, and Settings → Shortcuts lists them all. There you can also give any command a short alias to type, or hide commands you never use.
-  - Works on Hyprland, Sway and X11, without changing your desktop's configuration files. Ntem has to be running, so turn on starting at login.
+  - Works on Hyprland, Sway, KDE Plasma 6 and X11, without changing your desktop's configuration files. Ntem has to be running, so turn on starting at login.
   - If the app is open already, its keys switch to the window you used last instead of opening another. Apps that run in a terminal, and those whose desktop file does not say what their windows are called, may open again.
   - Ntem tells you when the keys are taken already. Sway does not let apps see that.
-  - Other desktops, such as GNOME and KDE, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
+  - On KDE Plasma, they show among the shortcuts in System Settings too, under Ntem. Change them in Ntem, which sets them again when it starts.
+  - Other desktops, such as GNOME, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
 
 ---
 
@@ -210,6 +211,7 @@ Ntem/
 │   └── src/styles.css
 ├── ntem/               # Binary crate — entry point
 │   ├── src/main.rs      # Tauri host and UI commands
+│   ├── src/kde.rs       # Windows and shortcuts on KDE Plasma
 │   ├── src/launch.rs    # Starts apps apart from Ntem, so they outlive it
 │   ├── src/media.rs     # Music and video players, over D-Bus
 │   ├── src/script_runs.rs # Runs script commands
