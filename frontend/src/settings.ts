@@ -56,6 +56,24 @@ export function isSupportedHotkeyKey(key: string) {
 
 const MODIFIER_KEYS = ["Meta", "Super", "Control", "Alt", "Shift", "OS", "Hyper"];
 
+// On Linux, WebKit does not always tell whether Super is held, so that is kept here.
+const SUPER_KEYS = ["Meta", "Super", "OS"];
+let superHeld = false;
+for (const type of ["keydown", "keyup"] as const) {
+  window.addEventListener(
+    type,
+    ({ key, code }) => {
+      if (SUPER_KEYS.includes(key) || /^(Meta|OS)(Left|Right)$/.test(code)) {
+        superHeld = type === "keydown";
+      }
+    },
+    true,
+  );
+}
+window.addEventListener("blur", () => {
+  superHeld = false;
+});
+
 /** The keys being pressed, or what is wrong with them; null while only holding Ctrl and such. */
 export function readHotkey(event: KeyboardEvent): Hotkey | string | null {
   if (MODIFIER_KEYS.includes(event.key)) return null;
@@ -64,7 +82,7 @@ export function readHotkey(event: KeyboardEvent): Hotkey | string | null {
   }
   const held = (...names: string[]) => names.some((name) => event.getModifierState(name));
   const pressed: Array<[HotkeyModifier, boolean]> = [
-    ["super", event.metaKey || held("Super", "Meta", "OS")],
+    ["super", superHeld || event.metaKey || held("Super", "Meta", "OS")],
     ["ctrl", event.ctrlKey],
     ["alt", event.altKey],
     ["shift", event.shiftKey],
