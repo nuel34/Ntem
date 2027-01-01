@@ -258,15 +258,16 @@ pub fn switch_to(id: &str) -> Result<(), String> {
     if !is_window(id) {
         return Err("That is not a window".to_string());
     }
-    if activate(&format!("String(one.internalId) === \"{id}\""))? {
+    if activate(&format!("String(one.internalId) === \"{id}\""), "")? {
         Ok(())
     } else {
         Err("That window is closed".to_string())
     }
 }
 
-/// Goes to the window for which `test` is true, if there is one.
-fn activate(test: &str) -> Result<bool, String> {
+/// Goes to the window for which `test` is true, if there is one, and then does
+/// what `more` says.
+fn activate(test: &str, more: &str) -> Result<bool, String> {
     let found = ask(&format!(
         "() => {{
             const all = workspace.stackingOrder;
@@ -274,6 +275,7 @@ fn activate(test: &str) -> Result<bool, String> {
                 const one = all[at];
                 if ({test}) {{
                     workspace.activeWindow = one;
+                    {more}
                     return true;
                 }}
             }}
@@ -283,6 +285,17 @@ fn activate(test: &str) -> Result<bool, String> {
     Ok(found == true)
 }
 
+/// KDE puts a new window a little below and next to the others.
+const TO_THE_MIDDLE: &str = "
+    const room = workspace.clientArea(KWin.PlacementArea, one);
+    const { width, height } = one.frameGeometry;
+    one.frameGeometry = {
+        x: Math.round(room.x + (room.width - width) / 2),
+        y: Math.round(room.y + (room.height - height) / 2),
+        width,
+        height,
+    };";
+
 /// KDE may leave the keyboard with the window that had it when an app shows one
 /// of its own accord. This is called when the person has asked for Ntem.
 pub fn focus_own_window() {
@@ -291,7 +304,7 @@ pub fn focus_own_window() {
         let started = Instant::now();
         // The window takes a moment to appear.
         while started.elapsed() < TIME {
-            match activate(&format!("one.pid === {}", std::process::id())) {
+            match activate(&format!("one.pid === {}", std::process::id()), TO_THE_MIDDLE) {
                 Ok(false) => sleep(Duration::from_millis(20)),
                 Ok(true) => return,
                 Err(error) => {
@@ -732,6 +745,11 @@ mod tests {
         for _ in 0..3 {
             toggle();
             soon("Ntem has the keyboard", &|| is_active("ntem"));
+            soon("Ntem is in the middle", &|| {
+                let place = ask("() => { const { x, y, width, height } = workspace.activeWindow.frameGeometry;
+                    return [x + width / 2, y + height / 2]; }");
+                place.unwrap() == serde_json::json!([640, 400])
+            });
             // It has to know this too, or it would not hide.
             sleep(Duration::from_millis(300));
             toggle();
