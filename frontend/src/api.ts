@@ -10,6 +10,7 @@ export type ResultKind =
         keywords: string[];
         id: string;
         actions: Array<{ name: string; exec: string }>;
+        window_class: string | null;
       };
     }
   | { File: { path: string; folder: boolean } }

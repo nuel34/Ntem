@@ -1008,7 +1008,8 @@ fn shortcut_command(item: &str) -> String {
     shortcuts::command(item)
 }
 
-/// Opens an app or a command for its shortcut, or for `ntem --open`.
+/// Opens an app or a command for its shortcut, or for `ntem --open`. An app
+/// that is open already comes to the front instead.
 fn open_by_id(app: &tauri::AppHandle, id: &str) {
     let index = app.state::<LauncherIndex>();
     let is_it = |item: &&ResultItem| match &item.kind {
@@ -1037,12 +1038,42 @@ fn open_by_id(app: &tauri::AppHandle, id: &str) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        if switch_to_app(&app, &item.kind).await {
+            return;
+        }
         let title = item.title.clone();
         let result = launch_result(app.clone(), item, None, None, app.state(), app.state(), app.state()).await;
         if let Err(error) = result {
             package_job::notify(&format!("Could not open {title}"), &error);
         }
     });
+}
+
+/// Whether the app had a window to switch to. Some desktops do not tell, and
+/// then it is opened as usual.
+async fn switch_to_app(app: &tauri::AppHandle, kind: &ResultKind) -> bool {
+    let Some(window) = windows::list().ok().and_then(|open| windows::of_app(open, kind)) else {
+        return false;
+    };
+    if let Err(error) = switch_to_window(app, &window.id).await {
+        tracing::info!(%error, "Opening the app instead");
+        return false;
+    }
+    if let Err(error) = app.state::<UsageStore>().record(kind) {
+        tracing::warn!(%error, "This item will not count as recently used");
+    }
+    true
+}
+
+/// Ntem holds on to the keyboard while it shows, so it has to go first.
+async fn switch_to_window(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(true) {
+            window.hide().map_err(|error| error.to_string())?;
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    }
+    windows::switch_to(id)
 }
 
 #[tauri::command]
@@ -1145,14 +1176,7 @@ async fn open_result(
         }
         ResultKind::Emoji { text } | ResultKind::Detail { text } => copy_text(text).await,
         ResultKind::Package { .. } => Err("Software changes have a way of their own".to_string()),
-        ResultKind::Window { id, .. } => {
-            // Ntem holds on to the keyboard while it shows, so it has to go first.
-            if let Some(window) = app.get_webview_window("main") {
-                window.hide().map_err(|error| error.to_string())?;
-            }
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            windows::switch_to(&id)
-        }
+        ResultKind::Window { id, .. } => switch_to_window(app, &id).await,
         ResultKind::Web { url } => open_address(&url),
         ResultKind::Extension { id, action } => match action {
             ExtensionAction::Copy(text) => copy_text(text).await,

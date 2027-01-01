@@ -68,6 +68,9 @@ pub enum ResultKind {
         /// Other ways to open it, such as a private window.
         #[serde(default)]
         actions: Vec<AppAction>,
+        /// What its windows are called, where the desktop file says so.
+        #[serde(default)]
+        window_class: Option<String>,
     },
     File {
         path: std::path::PathBuf,

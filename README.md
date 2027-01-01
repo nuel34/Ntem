@@ -52,6 +52,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Actions** — press `Ctrl+K` (or `Tab`) on a result for a small panel with everything you can do with it, and type to search it: open an app another way (such as Chrome’s “New Incognito Window”), pin it, give it a keyboard shortcut, show a file in its folder, copy its path, or delete a copied item.
 - **Keyboard shortcuts** — open any app or command from anywhere with keys of your own. Select it, press `Ctrl+K`, choose “Set a keyboard shortcut” and press the keys. They show next to the result, and Settings → Keys lists them all.
   - Works on Hyprland, Sway and X11, without changing your desktop's configuration files. Ntem has to be running, so turn on starting at login.
+  - If the app is open already, its keys switch to the window you used last instead of opening another. Apps that run in a terminal, and those whose desktop file does not say what their windows are called, may open again.
   - Ntem tells you when the keys are taken already. Sway does not let apps see that.
   - Other desktops, such as GNOME and KDE, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
 
