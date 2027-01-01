@@ -260,7 +260,16 @@ mod tests {
         let program = folder.join("foot");
         std::fs::write(&program, "#!/bin/sh\nread -r _\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut foot = Command::new(program).stdin(Stdio::piped()).spawn().unwrap();
+        // A program that another test starts may hold the new file open for a moment.
+        let mut foot = (0..100)
+            .find_map(|_| match Command::new(&program).stdin(Stdio::piped()).spawn() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    sleep(Duration::from_millis(10));
+                    None
+                }
+                started => Some(started.unwrap()),
+            })
+            .unwrap();
         let window = |pid| ActiveWindow { app: "org.example.notes".into(), pid };
         // The system gives a program its name a moment after it starts.
         let found = (0..100).any(|_| {
