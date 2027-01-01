@@ -57,7 +57,47 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 
 ---
 
-## Requirements
+## Install
+
+For 64-bit Intel and AMD computers. Installed this way, Ntem is updated along with the rest of your system.
+
+**Debian 13**
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/ntem.sources https://nuel34.github.io/Ntem/trixie.sources
+sudo apt update && sudo apt install ntem
+```
+
+**Ubuntu 26.04**
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/ntem.sources https://nuel34.github.io/Ntem/resolute.sources
+sudo apt update && sudo apt install ntem
+```
+
+**Fedora 44**
+
+```bash
+sudo curl -fLo /etc/yum.repos.d/ntem.repo https://nuel34.github.io/Ntem/ntem.repo
+sudo dnf install ntem
+```
+
+**Arch** and systems based on it. The first two commands make `pacman` trust Ntem's key:
+
+```bash
+curl -fsSL https://nuel34.github.io/Ntem/ntem-signing-key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key A547B0F225475B65F00F7703CDCF5BD94F375EAB
+printf '\n[ntem]\nServer = https://nuel34.github.io/Ntem/arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu ntem
+```
+
+The packages and the lists are signed. dnf shows the key the first time: its fingerprint is `A547 B0F2 2547 5B65 F00F 7703 CDCF 5BD9 4F37 5EAB`. You can also download a package from the [releases](https://github.com/nuel34/Ntem/releases), without automatic updates. On other systems, [build it](#build).
+
+Then start Ntem and choose a shortcut. If your desktop does not let Ntem set one, [bind a key yourself](#desktop-shortcut).
+
+---
+
+## Requirements to build it
 
 - Linux (X11 or Wayland)
 - Rust 1.90+ (`rustup` recommended)
@@ -99,6 +139,8 @@ podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" debian:13 /src/packagin
 ```
 
 A tag such as `v0.2.0` makes all four on GitHub, signs them and publishes them as a release. The release notes tell how to check the signature.
+
+The release then starts `repository.yml`, which makes the site that apt, dnf and pacman install from (`packaging/repository.sh`) and publishes it with GitHub Pages. `packaging/aur` is ready for the AUR, where Ntem is not yet: `update.sh <version>`, run on Arch, points it at a release.
 
 ---
 

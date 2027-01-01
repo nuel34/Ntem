@@ -329,17 +329,23 @@ function Calculation(props: {
 export default function Launcher({
   settings,
   newerVersion,
+<<<<<<< HEAD
   asked,
   onAsked,
+=======
+>>>>>>> origin/main
   onChange,
   onShortcuts,
   onOpenSettings,
 }: {
   settings: AppSettings;
   newerVersion: string | null;
+<<<<<<< HEAD
   /** What a keyboard shortcut has just asked for. */
   asked: ResultItem | null;
   onAsked: () => void;
+=======
+>>>>>>> origin/main
   onChange: (change: Partial<AppSettings>) => Promise<boolean>;
   /** Fails when the keys are taken. */
   onShortcuts: (shortcuts: Shortcut[]) => Promise<void>;
@@ -1400,7 +1406,11 @@ export default function Launcher({
             </>
           )
         )}
+<<<<<<< HEAD
         {newerVersion && view === "root" && !change && !confirming && (
+=======
+        {newerVersion && view === "root" && !actions && !change && !confirming && (
+>>>>>>> origin/main
           <button
             className="hint news"
             onClick={() =>
