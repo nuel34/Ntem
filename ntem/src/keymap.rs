@@ -119,7 +119,7 @@ fn lists(text: &str) -> Vec<Vec<String>> {
     found
 }
 
-/// Since 2026, symbols come as numbers, `0x76` and not `v`. This gives them the
+/// A newer KDE writes symbols as numbers, `0x76` and not `v`. This gives them the
 /// name or the character that the rest of Ntem looks for.
 fn symbol(text: &str) -> String {
     const OTHERS: [(u32, &str); 10] = [

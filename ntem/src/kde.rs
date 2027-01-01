@@ -705,4 +705,51 @@ mod tests {
         press(&all[0]);
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
     }
+
+    /// Needs the app itself running on KDE: see `ntem/tests/kde.sh`.
+    #[test]
+    #[ignore]
+    fn the_app_works_on_kde() {
+        use crate::{paste, windows};
+
+        let soon = |what: &str, test: &dyn Fn() -> bool| {
+            let started = Instant::now();
+            while !test() {
+                assert!(started.elapsed() < Duration::from_secs(10), "{what}; in use: {:?}", active());
+                sleep(Duration::from_millis(50));
+            }
+        };
+        let toggle = || {
+            let done = std::process::Command::new("/usr/bin/ntem").arg("--toggle").status();
+            assert!(done.unwrap().success());
+        };
+        let is_active = |app: &str| active().is_some_and(|one| one.app == app);
+
+        let all = windows::list().unwrap();
+        let window = all.iter().find(|one| one.title == "two").unwrap();
+        windows::switch_to(&window.id).unwrap();
+        soon("the window is in use", &|| is_active("org.example.two"));
+        for _ in 0..3 {
+            toggle();
+            soon("Ntem has the keyboard", &|| is_active("ntem"));
+            // It has to know this too, or it would not hide.
+            sleep(Duration::from_millis(300));
+            toggle();
+            soon("the window has the keyboard back", &|| is_active("org.example.two"));
+        }
+
+        // What `kde.sh` copied is the newest in the clipboard history.
+        toggle();
+        soon("Ntem has the keyboard", &|| is_active("ntem"));
+        sleep(Duration::from_millis(500));
+        for letter in "clipboard ".chars() {
+            let symbol = if letter == ' ' { "space".to_string() } else { letter.to_string() };
+            paste::press_on_kde(|keymap, layout| vec![keymap.key_of(&symbol, layout, 57)]).unwrap();
+        }
+        sleep(Duration::from_millis(1000));
+        paste::press_on_kde(|_, _| vec![28]).unwrap();
+        let folder = PathBuf::from(std::env::var_os("NTEM_KDE_TEST").unwrap());
+        let typed = || std::fs::read_to_string(folder.join("two.text")).unwrap_or_default();
+        soon("the text is pasted", &|| typed() == "From the clipboard");
+    }
 }

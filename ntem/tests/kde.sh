@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries Ntem with the window manager of KDE Plasma, which draws on a screen that
 # does not exist. Runs as root in an empty container of Debian or Arch, with the
-# tests that were built before in `ntem-tests`.
+# app that was built before in `ntem-app`, and its tests in `ntem-tests`.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -19,6 +19,9 @@ if [ "$(id -u)" = 0 ]; then
     # KDE lets Ntem press keys because of its desktop file, so these are in the
     # places where the package puts them.
     install -Dm755 "$here/../../ntem-tests" /usr/bin/ntem
+    install -Dm755 "$here/../../ntem-tests" /usr/bin/ntem-tests
+    sed 's/^Exec=.*/Exec=\/usr\/bin\/ntem-tests/; s/^Name=.*/Name=Tests/' "$here/../../packaging/ntem.desktop" \
+        > /usr/share/applications/ntem-tests.desktop
     install -Dm644 "$here/../../packaging/ntem.desktop" /usr/share/applications/ntem.desktop
     # Plasma brings this list of programs along, and KDE finds none without it.
     if [ ! -e /etc/xdg/menus/applications.menu ]; then
@@ -31,10 +34,18 @@ if [ "$(id -u)" = 0 ]; then
     useradd -m person
     kwin_wayland --version || true
     failed=0
+    as_person() {
+        setpriv --reuid=person --regid=person --init-groups env HOME=/home/person LAYOUT="$1" TEST="$2" \
+            timeout 150 dbus-run-session -- "$0" || failed=1
+    }
     for layout in us us:dvorak fr cz ru us,ru; do
         echo "== Keyboard layout: $layout"
-        setpriv --reuid=person --regid=person --init-groups env HOME=/home/person LAYOUT="$layout" \
-            timeout 150 dbus-run-session -- "$0" || failed=1
+        as_person "$layout" works_on_kde
+    done
+    install -m755 "$here/../../ntem-app" /usr/bin/ntem
+    for layout in us fr; do
+        echo "== The app, with keyboard layout: $layout"
+        as_person "$layout" the_app_works_on_kde
     done
     exit $failed
 fi
@@ -56,7 +67,20 @@ for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break; sle
 for window in one two; do python3 "$here/kde_window.py" "$window" & done
 sleep 1
 printf 'From the clipboard' | wl-copy
-if ! timeout 60 /usr/bin/ntem --ignored --exact kde::tests::works_on_kde --nocapture; then
+tests=/usr/bin/ntem
+if [ "$TEST" = the_app_works_on_kde ]; then
+    tests=/usr/bin/ntem-tests
+    mkdir -p "$XDG_CONFIG_HOME/com.ntem.launcher"
+    echo '{"onboardingComplete": true, "tellNewVersions": false}' > "$XDG_CONFIG_HOME/com.ntem.launcher/settings.json"
+    export XDG_DATA_HOME=$folder/data RUST_LOG=info
+    /usr/bin/ntem --background > "$folder/ntem.log" 2>&1 &
+    sleep 4
+    # Ntem keeps what is copied while it runs.
+    printf 'From the clipboard' | wl-copy
+    sleep 1
+fi
+if ! timeout 60 "$tests" --ignored --exact "kde::tests::$TEST" --nocapture; then
+    [ ! -e "$folder/ntem.log" ] || { echo "-- Ntem said:"; tail -n 40 "$folder/ntem.log"; }
     echo "-- KWin said:"
     tail -n 60 "$folder/kwin.log"
     exit 1
