@@ -287,6 +287,30 @@ function Calculation(props: {
   );
 }
 
+/**
+ * Tells whether the mouse really moved. Scrolling with the keyboard slides the
+ * rows below a resting mouse, which counts as a move too, and would select
+ * whatever row ends up there.
+ */
+function useMouseMoved() {
+  const last = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    // The mouse may be anywhere when it comes back, without pointing at a row.
+    const forget = () => (last.current = null);
+    document.documentElement.addEventListener("mouseleave", forget);
+    window.addEventListener("blur", forget);
+    return () => {
+      document.documentElement.removeEventListener("mouseleave", forget);
+      window.removeEventListener("blur", forget);
+    };
+  }, []);
+  return ({ screenX: x, screenY: y }: { screenX: number; screenY: number }) => {
+    const before = last.current;
+    last.current = { x, y };
+    return before !== null && (before.x !== x || before.y !== y);
+  };
+}
+
 export default function Launcher({
   settings,
   newerVersion,
@@ -392,6 +416,7 @@ export default function Launcher({
     systemNames.current = found.items.map(tickName).filter((one) => one[0] === "@" && one !== SYSTEM);
   }
   const current = items[selected];
+  const mouseMoved = useMouseMoved();
   // For lists that refresh by themselves, to stay on the same item.
   const latest = useRef({ found, current });
   latest.current = { found, current };
@@ -1288,7 +1313,7 @@ export default function Launcher({
                   }
                 }}
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseMove={() => select(index)}
+                onMouseMove={(event) => mouseMoved(event) && select(index)}
                 role="option"
               >
                 {"Calculation" in item.kind ? (
@@ -1379,8 +1404,8 @@ export default function Launcher({
                       void runAction(action);
                     }}
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => {
-                      if (index === selectedAction) return;
+                    onMouseMove={(event) => {
+                      if (!mouseMoved(event) || index === selectedAction) return;
                       setSelectedAction(index);
                       setConfirming(false);
                     }}
