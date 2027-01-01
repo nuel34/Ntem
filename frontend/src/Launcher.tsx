@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIcon, canManagePackages, canPaste, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
+import { api, appIcon, canManagePackages, canPaste, canSetShortcuts, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
-import type { AppSettings } from "./settings";
+import { formatHotkey, readHotkey, type AppSettings, type Shortcut } from "./settings";
 
 const COMMAND_ICONS: Record<string, IconName> = {
   "ntem.files": "folder",
@@ -242,6 +242,7 @@ const pathOf = ({ kind }: ResultItem) => ("File" in kind ? kind.File.path : "");
 
 type Action = {
   label: string;
+  keys?: string;
   icon: IconName;
   /** Asked before it runs, for what cannot be undone. */
   question?: string;
@@ -249,6 +250,14 @@ type Action = {
   closes?: boolean;
   run: () => Promise<unknown>;
 };
+
+/** What can have a keyboard shortcut. */
+function shortcutId(item: ResultItem) {
+  if ("Application" in item.kind) return item.kind.Application.id;
+  const id = commandId(item);
+  // The others are not commands of their own, but ways to go on typing.
+  return /^(ntem|system)\.[a-z]+$/.test(id) ? id : "";
+}
 
 const commandId = (item?: ResultItem) =>
   item && "Command" in item.kind ? item.kind.Command.id : "";
@@ -316,12 +325,20 @@ function Calculation(props: {
 export default function Launcher({
   settings,
   newerVersion,
+  asked,
+  onAsked,
   onChange,
+  onShortcuts,
   onOpenSettings,
 }: {
   settings: AppSettings;
   newerVersion: string | null;
+  /** What a keyboard shortcut has just asked for. */
+  asked: ResultItem | null;
+  onAsked: () => void;
   onChange: (change: Partial<AppSettings>) => Promise<boolean>;
+  /** Fails when the keys are taken. */
+  onShortcuts: (shortcuts: Shortcut[]) => Promise<void>;
   onOpenSettings: () => void;
 }) {
   const compact = settings.layout === "compact";
@@ -338,6 +355,17 @@ export default function Launcher({
   const [browsing, setBrowsing] = useState(false);
   const [actions, setActions] = useState<Action[] | null>(null);
   const [selectedAction, setSelectedAction] = useState(0);
+  const [actionQuery, setActionQuery] = useState("");
+  const shownActions = (actions ?? []).filter(({ label }) =>
+    actionQuery
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => label.toLowerCase().includes(word)),
+  );
+  // The item that the next keys pressed will open.
+  const [recording, setRecording] = useState<ResultItem | null>(null);
+  const [setsShortcuts, setSetsShortcuts] = useState(false);
+  useEffect(() => void canSetShortcuts().then(setSetsShortcuts), []);
   // What is being done right now, such as connecting.
   const [busy, setBusy] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -348,7 +376,7 @@ export default function Launcher({
   const [change, setChange] = useState<{ item: ResultItem; plan: PackagePlan } | null>(null);
   const [progress, setProgress] = useState<PackageProgress | null>(null);
   const [passwordShown, setPasswordShown] = useState(false);
-  const collapsed = compact && view === "root" && !query.trim() && !browsing;
+  const collapsed = compact && view === "root" && !query.trim() && !browsing && !recording;
   const upToDate = found?.query === query && found.view === view;
   const latestBusy = useRef("");
   latestBusy.current = busy;
@@ -479,6 +507,7 @@ export default function Launcher({
     void listen("ntem://focus-search", () => {
       focus();
       inputRef.current?.select();
+      setRecording(null);
       setShown((count) => count + 1);
     }).then((stop) => {
       if (disposed) stop();
@@ -495,6 +524,7 @@ export default function Launcher({
   function changeQuery(value: string) {
     setQuery(value);
     setActions(null);
+    setRecording(null);
     setError("");
     setConfirming(false);
     inputRef.current?.focus();
@@ -676,6 +706,101 @@ export default function Launcher({
     [onChange, onOpenSettings, pastes],
   );
 
+  // An app or command whose shortcut was pressed.
+  useEffect(() => {
+    if (!asked) return;
+    onAsked();
+    reset();
+    // It then asks, as it would have after typing its name.
+    if (questionFor(asked)) changeQuery(asked.title);
+    else void activate(asked);
+  }, [asked]);
+
+  /** What Enter does, in a word or two. */
+  function enterLabel(item: ResultItem) {
+    if (view === "updates") return ticked.length > 0 ? "Update ticked" : "Update all";
+    return pastes && isForPasting(item) ? "Paste" : describe(item).action;
+  }
+
+  function shortcutActions(item: ResultItem): Action[] {
+    const id = shortcutId(item);
+    if (!id) return [];
+    if (!setsShortcuts) {
+      return [
+        {
+          label: "Copy command for a shortcut",
+          icon: "keyboard",
+          closes: true,
+          run: async () => api.copy(await api.shortcutCommand(id)),
+        },
+      ];
+    }
+    const { shortcuts } = settings;
+    const shortcut = shortcuts.find((one) => one.item === id);
+    return [
+      {
+        label: shortcut ? "Change the keyboard shortcut" : "Set a keyboard shortcut",
+        keys: shortcut && formatHotkey(shortcut.keys),
+        icon: "keyboard",
+        run: async () => setRecording(item),
+      },
+      ...(shortcut
+        ? [
+            {
+              label: "Remove the keyboard shortcut",
+              icon: "delete" as const,
+              run: () => onShortcuts(shortcuts.filter((one) => one !== shortcut)),
+            },
+          ]
+        : []),
+    ];
+  }
+
+  /** Takes the keys being pressed as the shortcut of `recording`. */
+  async function record(event: React.KeyboardEvent, item: ResultItem) {
+    event.preventDefault();
+    if (event.repeat || busy) return;
+    if (event.key === "Escape") {
+      setRecording(null);
+      setError("");
+      return;
+    }
+    const keys = readHotkey(event.nativeEvent);
+    if (!keys) return;
+    if (typeof keys === "string") return setError(keys);
+    const id = shortcutId(item);
+    setBusy("Setting the shortcut…");
+    setError("");
+    try {
+      await onShortcuts([
+        ...settings.shortcuts.filter((one) => one.item !== id),
+        { keys, item: id, name: item.title },
+      ]);
+      setRecording(null);
+    } catch (reason) {
+      setError(`${String(reason)}. Try other keys.`);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** Everything that can be done with a result, what Enter does first. */
+  function actionsFor(item: ResultItem): Action[] {
+    const { icon } = describe(item);
+    const own = view === "updates" || isInstalledAlready(item);
+    return [
+      {
+        label: enterLabel(item),
+        keys: "Enter",
+        icon,
+        question: own ? undefined : questionFor(item),
+        run: async () => (own ? choose(item) : activate(item)),
+      },
+      ...moreActions(item),
+      ...shortcutActions(item),
+    ];
+  }
+
   /** What else can be done with a result, besides what Enter does. */
   function moreActions(item: ResultItem): Action[] {
     const { kind } = item;
@@ -763,9 +888,8 @@ export default function Launcher({
 
   function openActions() {
     if (collapsed || !current || !upToDate) return;
-    const more = moreActions(current);
-    if (more.length === 0) return;
-    setActions(more);
+    setActions(actionsFor(current));
+    setActionQuery("");
     setSelectedAction(0);
     setConfirming(false);
   }
@@ -870,8 +994,11 @@ export default function Launcher({
 
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === "Tab" && !event.shiftKey && !collapsed) {
+    if (recording) return void record(event, recording);
+    const opensActions = event.ctrlKey && !event.altKey && event.key.toLowerCase() === "k";
+    if (opensActions || (event.key === "Tab" && !event.shiftKey && !collapsed)) {
       event.preventDefault();
+      if (event.repeat) return;
       if (actions) setActions(null);
       else openActions();
       return;
@@ -879,15 +1006,21 @@ export default function Launcher({
     if (actions && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) {
       event.preventDefault();
       if (event.key === "Enter") {
-        if (!event.repeat) void runAction(actions[selectedAction]);
+        const action = shownActions[selectedAction];
+        if (action && !event.repeat) void runAction(action);
       } else if (event.key === "Escape") {
         if (confirming) setConfirming(false);
+        else if (actionQuery) setActionQuery("");
         else setActions(null);
-      } else {
+      } else if (shownActions.length > 0) {
         const step = event.key === "ArrowDown" ? 1 : -1;
-        setSelectedAction((selectedAction + step + actions.length) % actions.length);
+        setSelectedAction((selectedAction + step + shownActions.length) % shownActions.length);
         setConfirming(false);
       }
+      return;
+    }
+    if (actions) {
+      if (event.key === "Backspace" && !actionQuery && !event.repeat) setActions(null);
       return;
     }
     const move = (step: number) => {
@@ -919,6 +1052,12 @@ export default function Launcher({
       onOpenSettings();
     }
   }
+
+  const shortcutOf = (item: ResultItem) => {
+    const id = shortcutId(item);
+    const shortcut = id && settings.shortcuts.find((one) => one.item === id);
+    return shortcut ? formatHotkey(shortcut.keys) : "";
+  };
 
   const files = found?.view === "files";
   const home = (found?.view ?? "root") === "root" && !found?.query.trim();
@@ -993,10 +1132,17 @@ export default function Launcher({
             aria-activedescendant={current ? `result-${selected}` : undefined}
             aria-controls="results"
             aria-expanded={!collapsed}
-            aria-label="Search"
+            aria-label={actions ? "Search actions" : "Search"}
             autoComplete="off"
             onChange={(event) => {
               const text = event.target.value;
+              if (actions) {
+                setActionQuery(text);
+                setSelectedAction(0);
+                setConfirming(false);
+                setError("");
+                return;
+              }
               // "file report" typed in the main search goes straight there.
               for (const [name, { typed }] of Object.entries(VIEWS)) {
                 if (["packages", "uninstall", "updates"].includes(name) && !managesPackages) continue;
@@ -1007,14 +1153,18 @@ export default function Launcher({
             }}
             onKeyDown={onKeyDown}
             placeholder={
-              view !== "root"
+              recording
+                ? `Press the keys that should open ${recording.title}`
+                : actions
+                ? "Search actions"
+                : view !== "root"
                 ? VIEWS[view].placeholder
                 : (collapsed && error) || "Search apps and commands"
             }
-            readOnly={busy !== ""}
+            readOnly={busy !== "" || recording !== null}
             role="combobox"
             spellCheck={false}
-            value={query}
+            value={recording ? "" : actions ? actionQuery : query}
           />
         )}
         {collapsed && (
@@ -1032,10 +1182,23 @@ export default function Launcher({
 
       <div className="results" hidden={collapsed} id="results" ref={listRef} role="listbox">
         {change && <Change {...change} listed={items} />}
-        {!change && actions && current && (
+        {recording && (
+          <div className="tips">
+            <h2 className="group">{recording.title}</h2>
+            <p className="change-note">
+              Hold Super, Ctrl or Alt and press a key, such as Super + Alt + B. It then opens{" "}
+              {recording.title} from anywhere.
+            </p>
+            <p className="change-note">
+              If something else happens, your desktop uses those keys already. Press Esc to stop.
+            </p>
+          </div>
+        )}
+        {!change && !recording && actions && current && (
           <>
             <h2 className="group">{current.title}</h2>
-            {actions.map((action, index) => (
+            {shownActions.length === 0 && <p className="empty">No action like that.</p>}
+            {shownActions.map((action, index) => (
               <div
                 aria-selected={index === selectedAction}
                 className="result"
@@ -1056,11 +1219,13 @@ export default function Launcher({
                   <Icon name={action.icon} />
                 </span>
                 <span className="result-title">{action.label}</span>
+                <span className="result-subtitle" />
+                {action.keys && <kbd>{action.keys}</kbd>}
               </div>
             ))}
           </>
         )}
-        {(actions || change ? [] : items).map((item, index) => {
+        {(actions || change || recording ? [] : items).map((item, index) => {
           const { icon, label } = describe(item);
           const title = heading(item, index);
           const isNewGroup = title && (index === 0 || heading(items[index - 1], index - 1) !== title);
@@ -1102,6 +1267,7 @@ export default function Launcher({
                     )}
                     <span className="result-title">{item.title}</span>
                     <span className="result-subtitle">{item.subtitle}</span>
+                    {shortcutOf(item) && <kbd>{shortcutOf(item)}</kbd>}
                     <span className="result-label">{label}</span>
                   </>
                 )}
@@ -1110,7 +1276,7 @@ export default function Launcher({
           );
         })}
 
-        {!actions && !change && !findsUpdates && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
+        {!actions && !change && !recording && !findsUpdates && home && found && !items.some((item, index) => ["Recent", "Pinned"].includes(heading(item, index))) && (
           <div className="tips">
             <h2 className="group">Try typing</h2>
             {[
@@ -1127,7 +1293,7 @@ export default function Launcher({
           </div>
         )}
 
-        {found && !findsUpdates && !home && !error && items.length === 0 && reading !== "busy" && (
+        {found && !actions && !recording && !findsUpdates && !home && !error && items.length === 0 && reading !== "busy" && (
           <p className="empty">
             {searchesClipboard
               ? "Nothing copied yet that matches."
@@ -1143,7 +1309,7 @@ export default function Launcher({
           {error ||
             (confirming &&
               (actions
-                ? actions[selectedAction].question
+                ? shownActions[selectedAction]?.question
                 : questionFor(current))) ||
             busy ||
             (scanning && "Looking for networks…") ||
@@ -1171,6 +1337,10 @@ export default function Launcher({
               </span>
             </>
           )
+        ) : recording ? (
+          <button className="hint" onClick={() => changeQuery(query)} type="button">
+            Stop <kbd>Esc</kbd>
+          </button>
         ) : actions ? (
           <button className="hint" onClick={() => setActions(null)} type="button">
             Back <kbd>Esc</kbd>
@@ -1185,21 +1355,15 @@ export default function Launcher({
                 </span>
               )}
               {!isInstalledAlready(current) && <span className="hint">
-                {view === "updates"
-                  ? ticked.length > 0
-                    ? "Update ticked"
-                    : "Update all"
-                  : pastes && isForPasting(current) ? "Paste" : describe(current).action} <kbd>Enter</kbd>
+                {enterLabel(current)} <kbd>Enter</kbd>
               </span>}
-              {moreActions(current).length > 0 && (
-                <button className="hint" onClick={openActions} type="button">
-                  Actions <kbd>Tab</kbd>
-                </button>
-              )}
+              <button className="hint" onClick={openActions} type="button">
+                Actions <kbd>Ctrl K</kbd>
+              </button>
             </>
           )
         )}
-        {newerVersion && view === "root" && !actions && !change && !confirming && (
+        {newerVersion && view === "root" && !actions && !change && !recording && !confirming && (
           <button
             className="hint news"
             onClick={() =>

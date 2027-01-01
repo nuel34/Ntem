@@ -13,6 +13,7 @@ mod secret_clipboard;
 mod wifi;
 mod windows;
 mod settings;
+mod shortcuts;
 mod system_tray;
 
 use arboard::{Clipboard, ImageData};
@@ -31,7 +32,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Manager, State, WindowEvent};
+use shortcuts::Shortcuts;
+use tauri::{Emitter, Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
 use ntem_core::{
     app_index::{desktop_files, index_applications},
@@ -204,14 +206,21 @@ fn get_settings(store: State<'_, SettingsStore>) -> Result<AppSettings, String> 
     store.get()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_settings(
     settings: AppSettings,
     app: tauri::AppHandle,
     store: State<'_, SettingsStore>,
     history: State<'_, ClipboardHistoryStore>,
+    shortcuts: State<'_, Shortcuts>,
 ) -> Result<(), String> {
-    let search_files_changed = store.get()?.search_files != settings.search_files;
+    let before = store.get()?;
+    let search_files_changed = before.search_files != settings.search_files;
+    settings.validate()?;
+    // The desktop has the last word, so nothing is saved that it refuses.
+    if before.shortcuts != settings.shortcuts && shortcuts::are_possible() {
+        shortcuts.change(&settings.shortcuts)?;
+    }
     store.save(settings.clone())?;
     if search_files_changed {
         refresh_index(&app);
@@ -987,6 +996,55 @@ async fn paste_copied(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether Ntem can set keyboard shortcuts on this desktop.
+#[tauri::command]
+fn can_set_shortcuts() -> bool {
+    shortcuts::are_possible()
+}
+
+/// What to run for an item in the keyboard settings of other desktops.
+#[tauri::command]
+fn shortcut_command(item: &str) -> String {
+    shortcuts::command(item)
+}
+
+/// Opens an app or a command for its shortcut, or for `ntem --open`.
+fn open_by_id(app: &tauri::AppHandle, id: &str) {
+    let index = app.state::<LauncherIndex>();
+    let is_it = |item: &&ResultItem| match &item.kind {
+        ResultKind::Application { id: other, .. } | ResultKind::Command { id: other } => other == id,
+        _ => false,
+    };
+    let item = index.commands.iter().find(is_it).cloned().or_else(|| {
+        let applications = index.applications.read().ok()?;
+        let found = applications.iter().find(is_it).cloned();
+        found
+    });
+    let Some(item) = item else {
+        let id = id.to_string();
+        std::thread::spawn(move || package_job::notify("Ntem can't open that", &format!("{id} is no longer there")));
+        return;
+    };
+    // The window shows Ntem's own screens, and asks before a restart.
+    let in_window = matches!(&item.kind, ResultKind::Command { id } if !["system.lock", "system.sleep"].contains(&id.as_str()));
+    if in_window {
+        let app = app.clone();
+        let _ = app.clone().run_on_main_thread(move || {
+            system_tray::show_window(&app);
+            let _ = app.emit("ntem://open", item);
+        });
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let title = item.title.clone();
+        let result = launch_result(app.clone(), item, None, None, app.state(), app.state(), app.state()).await;
+        if let Err(error) = result {
+            package_job::notify(&format!("Could not open {title}"), &error);
+        }
+    });
+}
+
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
     app.exit(0);
@@ -1295,16 +1353,25 @@ fn main() {
 
     let mut request = instance::Request::Show;
     let mut start_hidden = false;
-    for argument in std::env::args().skip(1) {
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
+            "--open" => match arguments.next().as_deref().and_then(shortcuts::decode) {
+                Some(id) if !id.is_empty() => request = instance::Request::Open(id),
+                _ => {
+                    eprintln!("--open needs the ID of an app or a command");
+                    std::process::exit(2);
+                }
+            },
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
             package_job::ARGUMENT => std::process::exit(package_job::run()),
             job_root::ALLOW => std::process::exit(job_root::allow()),
             job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
             _ => {
-                eprintln!("Usage: ntem [--toggle | --background]");
+                eprintln!("Usage: ntem [--toggle | --open <id> | --background]");
                 eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");
+                eprintln!("  --open <id>   open an app or a command, such as ntem.files");
                 eprintln!("  --background  start without showing the launcher");
                 std::process::exit(if argument == "--help" { 0 } else { 2 });
             }
@@ -1316,7 +1383,7 @@ fn main() {
             if std::os::unix::net::UnixStream::connect(path).is_ok() {
                 return;
             }
-        } else if instance::send(path, request) {
+        } else if instance::send(path, &request) {
             return;
         }
     }
@@ -1352,10 +1419,9 @@ fn main() {
             let settings_store =
                 SettingsStore::load(settings_path).map_err(std::io::Error::other)?;
             let hotkey_binding = settings_store.hotkey_binding();
-            let clipboard_settings = settings_store
-                .get()
-                .map_err(std::io::Error::other)?
-                .clipboard_history;
+            let settings = settings_store.get().map_err(std::io::Error::other)?;
+            let (clipboard_settings, saved_shortcuts) =
+                (settings.clipboard_history, settings.shortcuts);
             app.manage(settings_store);
 
             let history_path = app.path().app_data_dir()?.join("clipboard-history.json");
@@ -1406,6 +1472,7 @@ fn main() {
                     let _ = app_handle.run_on_main_thread(move || match request {
                         instance::Request::Show => system_tray::show_window(&app),
                         instance::Request::Toggle => system_tray::toggle_window(&app),
+                        instance::Request::Open(id) => open_by_id(&app, &id),
                     });
                 });
                 match result {
@@ -1416,9 +1483,16 @@ fn main() {
                 }
             }
 
+            let handle = app.handle().clone();
+            let shortcuts = Shortcuts::new(move |id| open_by_id(&handle, id));
+            shortcuts.start(&saved_shortcuts);
+            app.manage(shortcuts);
+
             // The window is created hidden (tauri.conf.json) for `--background`.
-            if !start_hidden {
-                system_tray::show_window(app.handle());
+            match &request {
+                instance::Request::Open(id) => open_by_id(app.handle(), id),
+                _ if !start_hidden => system_tray::show_window(app.handle()),
+                _ => {}
             }
 
             Ok(())
@@ -1480,6 +1554,8 @@ fn main() {
             search_file_contents,
             launch_result,
             can_paste,
+            can_set_shortcuts,
+            shortcut_command,
             quit
         ])
         .run(tauri::generate_context!())

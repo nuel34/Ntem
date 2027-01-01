@@ -38,6 +38,18 @@ pub struct AppSettings {
     /// The commands of apps that always come first, in order.
     #[serde(default)]
     pub pinned_apps: Vec<String>,
+    /// Keys that open an app or a command from anywhere.
+    #[serde(default)]
+    pub shortcuts: Vec<Shortcut>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub keys: HotkeyPreference,
+    /// The ID of an app or a command.
+    pub item: String,
+    /// What to call it, also once the app is gone.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -76,6 +88,7 @@ impl Default for AppSettings {
             layout: Layout::default(),
             web_shortcuts: web_search::default_shortcuts(),
             pinned_apps: Vec::new(),
+            shortcuts: Vec::new(),
         }
     }
 }
@@ -102,7 +115,7 @@ impl Default for ClipboardHistorySettings {
 }
 
 impl AppSettings {
-    fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.version != SETTINGS_VERSION {
             return Err(format!(
                 "Unsupported settings version {} (expected {})",
@@ -112,7 +125,28 @@ impl AppSettings {
 
         self.hotkey.to_binding()?;
         web_search::validate(&self.web_shortcuts)?;
+        self.validate_shortcuts()?;
         self.clipboard_history.validate()
+    }
+
+    fn validate_shortcuts(&self) -> Result<(), String> {
+        for (index, shortcut) in self.shortcuts.iter().enumerate() {
+            let keys = &shortcut.keys;
+            keys.to_binding()?;
+            if keys.modifiers == ["shift"] && !keys.is_function_key() {
+                return Err("Hold Super, Ctrl or Alt as well, or Shift would stop typing that key".to_string());
+            }
+            if keys.is_same(&self.hotkey) {
+                return Err(format!("{} already shows Ntem", keys.label()));
+            }
+            if let Some(other) = self.shortcuts[..index].iter().find(|other| other.keys.is_same(keys)) {
+                return Err(format!("{} already opens “{}”", keys.label(), other.name));
+            }
+            if shortcut.item.is_empty() || shortcut.item.len() > 512 || shortcut.item.contains('\0') {
+                return Err("That can't have a shortcut".to_string());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -147,6 +181,44 @@ impl Default for HotkeyPreference {
 }
 
 impl HotkeyPreference {
+    pub fn key_code(&self) -> Option<u16> {
+        key_code(&self.key)
+    }
+
+    fn is_function_key(&self) -> bool {
+        self.key_code().is_some_and(|code| matches!(code, 59..=68 | 87 | 88))
+    }
+
+    /// The order in which the modifiers were given does not matter.
+    fn is_same(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.modifiers.len() == other.modifiers.len()
+            && self.modifiers.iter().all(|one| other.modifiers.contains(one))
+    }
+
+    /// The key as desktops call it on a US keyboard, such as `B` or `Return`.
+    pub fn key_name(&self) -> &str {
+        match self.key.as_str() {
+            "Enter" => "Return",
+            key => key
+                .strip_prefix("Key")
+                .or_else(|| key.strip_prefix("Digit"))
+                .or_else(|| key.strip_prefix("Arrow"))
+                .unwrap_or(key),
+        }
+    }
+
+    /// For people, such as `Super + Alt + B`.
+    pub fn label(&self) -> String {
+        let mut parts: Vec<String> = self
+            .modifiers
+            .iter()
+            .map(|one| one[..1].to_uppercase() + &one[1..])
+            .collect();
+        parts.push(self.key_name().to_string());
+        parts.join(" + ")
+    }
+
     fn to_binding(&self) -> Result<HotkeyBinding, String> {
         if self.modifiers.is_empty() {
             return Err("Choose at least one modifier for the launcher hotkey".to_string());
@@ -455,5 +527,29 @@ mod tests {
         assert!(path.exists());
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn refuses_shortcuts_that_clash_or_stop_typing() {
+        let shortcut = |modifiers: &[&str], key: &str| super::Shortcut {
+            keys: HotkeyPreference {
+                modifiers: modifiers.iter().map(ToString::to_string).collect(),
+                key: key.to_string(),
+            },
+            item: "ntem.files".to_string(),
+            name: "Find files".to_string(),
+        };
+        let check = |shortcuts| {
+            AppSettings { shortcuts, ..AppSettings::default() }
+                .validate()
+                .map_err(|error| error.to_lowercase())
+        };
+        check(vec![shortcut(&["super"], "KeyB"), shortcut(&["super", "alt"], "KeyB")]).unwrap();
+        check(vec![shortcut(&["shift"], "F5")]).unwrap();
+        assert!(check(vec![shortcut(&["shift"], "KeyA")]).unwrap_err().contains("typing"));
+        assert!(check(vec![shortcut(&[], "KeyA")]).is_err());
+        assert!(check(vec![shortcut(&["super"], "Space")]).unwrap_err().contains("shows ntem"));
+        let twice = vec![shortcut(&["ctrl", "alt"], "KeyB"), shortcut(&["alt", "ctrl"], "KeyB")];
+        assert_eq!(check(twice).unwrap_err(), "alt + ctrl + b already opens “find files”");
     }
 }

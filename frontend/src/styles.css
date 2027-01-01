@@ -595,6 +595,10 @@ button.hint:hover {
   justify-content: space-between;
   height: 32px;
 }
+.keys-help {
+  padding: 6px 0 14px;
+  color: var(--muted);
+}
 .keys code {
   color: var(--muted);
 }

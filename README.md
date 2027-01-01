@@ -15,7 +15,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Window switching** — pick “Switch windows” or type `window ` to go to an open window. Works on Hyprland, Sway and X11; other Wayland desktops, such as GNOME and KDE, do not let apps do this.
 - **Installing, uninstalling and updating software** — uses your system's own package manager.
   - **Install packages**, or `install firefox`, searches your system's package lists and marks what you already have.
-  - **Uninstall packages**, or `uninstall firefox`, lists what you have. `Tab` on any app offers “Uninstall” as well.
+  - **Uninstall packages**, or `uninstall firefox`, lists what you have. `Ctrl+K` on any app offers “Uninstall” as well.
   - **Update packages**, or `update` and a space, lists what has a newer version. Press Enter to update everything, or tick packages with `Space` and update only those. On Arch and openSUSE Tumbleweed the packages of the system belong together, so ticking “System” for all of them is best; Ntem warns you when you take only some.
   - Ntem first shows how much it downloads or what else would be removed. Then **your system asks for your password in its own window, as it does for other programs; Ntem never sees it**. The rest happens in the background, and a notification tells you when it is done; you can close Ntem meanwhile.
   - That one password is all you are asked, also for the AUR and Omarchy's updates. Only a few of Omarchy's installers ask questions of their own, so those open in a terminal. So does everything on desktops without a password window (a polkit agent).
@@ -26,7 +26,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - **openSUSE**: `zypper`. Those that cannot be changed while running, such as MicroOS, are left out.
   - **Alpine and systems made from it**: `apk`. **Void**: `xbps`. Both need `polkit` or `sudo` installed.
   - On other systems, such as Gentoo or NixOS, these entries do not show.
-- **Wi-Fi** — pick “Wi-Fi” or type `wifi ` to see the networks in reach, join or leave one, forget a saved one (`Tab`), or turn Wi-Fi off and on. Needs NetworkManager. Networks that ask for an account, such as at a university, have to be set up in the system settings once.
+- **Wi-Fi** — pick “Wi-Fi” or type `wifi ` to see the networks in reach, join or leave one, forget a saved one (`Ctrl+K`), or turn Wi-Fi off and on. Needs NetworkManager. Networks that ask for an account, such as at a university, have to be set up in the system settings once.
 - **Bluetooth** — pick “Bluetooth” or type `bt ` to connect or disconnect a paired device, see its battery, or turn Bluetooth off and on. New devices are paired in the system settings.
 - **About this system** — type `about` to see the computer, processor, graphics, memory, storage, system version and how long it has been on. Enter copies a line, and “Copy everything” all of it, for example to ask for help. Nothing is sent anywhere.
 - **Emoji** — pick “Emoji” or type `emoji fire`, and press Enter. The ones you use come first.
@@ -48,8 +48,12 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **New versions** — Ntem asks GitHub at most once a day whether a newer version is out, and says so at the bottom of its window and in Settings. It only links to the download page; nothing is downloaded or installed. You can turn this off on the welcome screen or in Settings.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter on the one you want. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
-- **Pasting** — on Hyprland, Sway and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME and KDE, it is copied for you to paste. To only copy, press `Tab`, or turn off “Paste right away” in Settings.
-- **More actions** — press `Tab` on a result to open an app another way (such as Chrome’s “New Incognito Window”), pin it, show a file in its folder, copy its path, or delete a copied item.
+- **Pasting** — on Hyprland, Sway and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME and KDE, it is copied for you to paste. To only copy, press `Ctrl+K`, or turn off “Paste right away” in Settings.
+- **Actions** — press `Ctrl+K` (or `Tab`) on a result for everything you can do with it, and type to search that list: open an app another way (such as Chrome’s “New Incognito Window”), pin it, give it a keyboard shortcut, show a file in its folder, copy its path, or delete a copied item.
+- **Keyboard shortcuts** — open any app or command from anywhere with keys of your own. Select it, press `Ctrl+K`, choose “Set a keyboard shortcut” and press the keys. They show next to the result, and Settings → Keys lists them all.
+  - Works on Hyprland, Sway and X11, without changing your desktop's configuration files. Ntem has to be running, so turn on starting at login.
+  - Ntem tells you when the keys are taken already. Sway does not let apps see that.
+  - Other desktops, such as GNOME and KDE, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
 
 ---
 
@@ -185,6 +189,7 @@ Ntem/
 | Type anything | Filter results |
 | `↑` / `↓` | Navigate results |
 | `Enter` | Launch selected result |
+| `Ctrl+K` or `Tab` | Actions for the selected result |
 | `Escape` | Close launcher |
 | **Super+Space** | Default launcher shortcut; configurable in Settings |
 | **clipboard** | Search saved clipboard items; add a query after it to filter entries |
