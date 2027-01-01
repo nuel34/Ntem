@@ -398,7 +398,7 @@ fn needs_restart() -> bool {
         || modules.is_dir() && !modules.join(kernel.trim()).exists()
 }
 
-fn notify(title: &str, text: &str) {
+pub fn notify(title: &str, text: &str) {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
     };

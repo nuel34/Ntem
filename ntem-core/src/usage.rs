@@ -161,6 +161,7 @@ mod tests {
                 keywords: Vec::new(),
                 id: String::new(),
                 actions: Vec::new(),
+                window_class: None,
             })
         };
         assert!((score("a") - 0.5).abs() < 0.01);

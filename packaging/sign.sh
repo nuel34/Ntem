@@ -3,7 +3,7 @@
 # Reads the private key from SIGNING_KEY. Usage: sign.sh <folder>
 set -euo pipefail
 
-public_key=$(realpath "$(dirname "$0")/ntem-signing-key.asc")
+public_key=$(realpath "${PUBLIC_KEY:-$(dirname "$0")/ntem-signing-key.asc}")
 : "${SIGNING_KEY:?The signing key is missing}"
 cd "$1"
 
