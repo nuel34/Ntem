@@ -1,19 +1,16 @@
 A keyboard launcher for Linux: apps, files, clipboard history, snippets, sums and web searches.
 
-## New in 0.7.0
+## New in 0.8.0
 
-- **Updates with your system.** Ntem can now be installed with `apt`, `dnf` and `pacman`, and is then updated
-  along with everything else. See Install below.
-- **Keyboard shortcuts for apps and commands.** Select one, press `Ctrl+K`, choose "Set a keyboard shortcut"
-  and press the keys. If the app is open already, its keys switch to its window instead of opening another.
-  - Works on Hyprland, Sway and X11. Elsewhere, Ntem gives you the command to enter in your desktop's settings.
-- **Everything you can do with a result, in one list.** `Ctrl+K` opens a small panel, and typing searches it.
-  `Tab` still works.
-- **GNOME 48 and KDE Plasma:** Ntem can now ask the desktop for its own shortcut, which never worked before.
-  It is not yet tried on a real GNOME or KDE computer, so please
-  [tell](https://github.com/nuel34/Ntem/issues) if it does not work for you.
-- **New versions:** Ntem says when a newer version is out. It asks GitHub at most once a day, downloads nothing
-  by itself, and can be turned off in Settings.
+- **Extensions from a list.** Settings → Add extensions installs Docker, GitHub, stopping a frozen program and
+  more, and updates or removes them. "See code" shows what one does before you add it.
+- **Script commands.** Put a small script in a folder and it shows up in the search. Its output shows in Ntem, in a
+  notification, next to its name or in a terminal. They are made the same way as Raycast's, so many of those work
+  too. See [Script commands](https://github.com/nuel34/Ntem/blob/main/docs/scripts.md).
+- **Music.** Type `music ` to see what plays in music apps, video players and browsers, and pause or skip it.
+  "Play or pause", "Next track" and "Previous track" can have a keyboard shortcut.
+- **New Settings**, with a search of their own. Under Shortcuts you can give any app or command a short name to
+  type, give it keys, or hide it.
 
 ## Install
 

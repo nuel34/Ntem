@@ -136,7 +136,9 @@ fn result(player: Player) -> ResultItem {
         PlayerState::Paused => "Paused",
         PlayerState::Stopped => "Stopped",
     };
-    let about = [player.artist.as_str(), player.name.as_str(), state];
+    // Its name is the title already if it does not say what it plays.
+    let name = if player.title.is_empty() { "" } else { player.name.as_str() };
+    let about = [player.artist.as_str(), name, state];
     let about: Vec<_> = about.into_iter().filter(|part| !part.is_empty()).collect();
     ResultItem {
         subtitle: Some(about.join("  ·  ")),
@@ -201,7 +203,8 @@ mod tests {
 
         let silent = describe(format!("{PREFIX}vlc"), Some("VLC".into()), &VariantDict::new(None));
         assert_eq!(silent.state, PlayerState::Stopped);
-        assert_eq!(result(silent).title, "VLC");
+        let item = result(silent);
+        assert_eq!((item.title.as_str(), item.subtitle.as_deref()), ("VLC", Some("Stopped")));
     }
 
     #[test]
