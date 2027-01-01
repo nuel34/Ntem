@@ -7,6 +7,9 @@ A keyboard launcher for Linux: apps, files, clipboard history, snippets, sums an
 - **Keyboard shortcuts for apps and commands.** Select one, press `Ctrl+K`, choose "Set a keyboard shortcut"
   and press the keys. If the app is open already, its keys switch to its window instead of opening another.
   - Works on Hyprland, Sway and X11. Elsewhere, Ntem gives you the command to enter in your desktop's settings.
+- **Hyper key.** Hold Caps Lock for `Ctrl`, `Alt`, `Shift` and `Super` at once, in every program, and get a whole
+  keyboard of free shortcuts. A quick tap still turns capitals on and off. Turn it on in Settings → Keys.
+  Works on Hyprland, Sway and X11.
 - **Everything you can do with a result, in one list.** `Ctrl+K` opens a small panel, and typing searches it.
   `Tab` still works.
 - **GNOME 48 and KDE Plasma:** Ntem can now ask the desktop for its own shortcut, which never worked before.
