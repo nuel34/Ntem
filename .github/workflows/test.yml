@@ -56,9 +56,6 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
       - name: Test keyboard shortcuts on X11
-        run: |
-          for name in opens_changes_and_lets_go_on_x11 caps_lock_becomes_a_hyper_key_on_x11; do
-            env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$RUNNER_TEMP" xvfb-run -a cargo test -p ntem --locked -- --ignored --exact "shortcuts::tests::$name"
-          done
+        run: env -u WAYLAND_DISPLAY xvfb-run -a cargo test -p ntem --locked -- --ignored --exact shortcuts::tests::opens_changes_and_lets_go_on_x11
       - name: Test the launcher's shortcut with a desktop portal
         run: ntem-hotkey/tests/portal.sh

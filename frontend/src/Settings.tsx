@@ -36,8 +36,6 @@ const SETTINGS: Array<[string, Page, string]> = [
   ["Find files", "search", "folders documents"],
   ["Recent items", "search", "history clear often"],
   ["What you can type", "search", "examples help commands"],
-  ["Hyper key", "keyboard", "caps lock modifier"],
-  ["Quick press", "keyboard", "caps lock capitals tap hyper"],
   ["Keys in Ntem", "keyboard", "help navigation"],
   ["Keep clipboard history", "clipboard", "copy save"],
   ["Paste right away", "clipboard", "copy enter"],
@@ -238,7 +236,7 @@ export default function Settings(
         {page === "general" && <GeneralPage {...props} />}
         {page === "search" && <SearchPage {...props} />}
         {page === "shortcuts" && <ShortcutsPage {...props} at={item} items={items} />}
-        {page === "keyboard" && <KeyboardPage {...props} />}
+        {page === "keyboard" && <KeyboardPage />}
         {page === "clipboard" && <ClipboardPage {...props} />}
         {page === "snippets" && <SnippetsPage onError={props.onError} />}
         {page === "web" && <WebSearchPage {...props} />}

@@ -89,7 +89,7 @@ export default function ShortcutsPage(props: SettingsProps & { items: ResultItem
       if (keysOf(id)) removeKeys(id);
       return;
     }
-    const keys = readHotkey(event.nativeEvent, settings.hyperKey);
+    const keys = readHotkey(event.nativeEvent);
     if (!keys) return;
     if (typeof keys === "string") return onError(keys);
     setRecording("");
