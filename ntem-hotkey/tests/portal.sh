@@ -19,8 +19,4 @@ if [ -z "${NTEM_PORTAL_TEST:-}" ]; then
 fi
 python3 "$here/desktop.py" &
 sleep 1
-P="--session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.GlobalShortcuts"
-echo "OLD WAY"; r=$(gdbus call $P.CreateSession "{'handle_token': <'a'>, 'session_handle_token': <'b'>}"); echo "OLD WAY $r"
-who=$(sed "s#.*request/\\([^/]*\\)/.*#\\1#" <<<"$r")
-gdbus call $P.BindShortcuts "/org/freedesktop/portal/desktop/session/$who/b" "[('x', {'description': <'d'>, 'preferred_trigger': <'LOGO+space'>})]" "" "{}" 2>&1 | sed 's/^/OLD WAY /' || true
 cargo test -p ntem-hotkey --locked -- --ignored --exact portal::tests::hears_the_shortcut_and_changes_it
