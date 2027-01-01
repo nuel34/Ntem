@@ -9,6 +9,12 @@
 
 Ntem was called Vela until December 2026. It moves your old settings and history over the first time it starts.
 
+![Ntem with pinned apps and its own commands](docs/pictures/home.png)
+
+| Find files by name or by what is inside | Convert money and units | Get back what you copied |
+|---|---|---|
+| ![Files found for “garden”](docs/pictures/files.png) | ![20 US dollars in euros](docs/pictures/convert.png) | ![A list of copied texts](docs/pictures/clipboard.png) |
+
 ## Features
 
 - **App Launcher** — finds installed applications by name, description or keyword (`browser` finds Chrome), with their icons. What you open often moves up the list; this is remembered on your computer only.
