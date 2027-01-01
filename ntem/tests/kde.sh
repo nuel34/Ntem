@@ -35,15 +35,18 @@ fi
 
 folder=$(mktemp -d)
 export NTEM_KDE_TEST=$folder XDG_RUNTIME_DIR=$folder/run XDG_CONFIG_HOME=$folder/config XDG_CACHE_HOME=$folder/cache
-export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland
-export QT_LOGGING_RULES='kwin_core.debug=true;kglobalaccel*.debug=true' KWIN_COMPOSE=Q GDK_BACKEND=wayland
+export LC_ALL=C.UTF-8 GDK_BACKEND=wayland
 unset DISPLAY
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 printf '[Layout]\nUse=true\nLayoutList=%s\nVariantList=%s\n' "${LAYOUT%:*}" "$(expr "$LAYOUT" : '.*:\(.*\)' || true)" \
     > "$XDG_CONFIG_HOME/kxkbrc"
-kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket wayland-kde > "$folder/kwin.log" 2>&1 &
+QT_LOGGING_RULES='kwin_core.debug=true;kglobalaccel*.debug=true' KWIN_COMPOSE=Q \
+    kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket wayland-kde > "$folder/kwin.log" 2>&1 &
+# Only from here on: without the rest of Plasma, these make KWin itself crash.
+export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland
 export WAYLAND_DISPLAY=wayland-kde
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break; sleep .1; done
+[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || { echo "KWin did not start:"; cat "$folder/kwin.log"; exit 1; }
 for window in one two; do python3 "$here/kde_window.py" "$window" & done
 sleep 1
 printf 'From the clipboard' | wl-copy
