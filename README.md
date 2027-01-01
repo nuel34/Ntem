@@ -9,6 +9,8 @@
 
 Ntem was called Vela until December 2026. It moves your old settings and history over the first time it starts.
 
+![Ntem finding apps and what to do with them, converting money, and finding emoji and software](docs/pictures/demo.webp)
+
 ![Ntem with pinned apps and its own commands](docs/pictures/home.png)
 
 | Find files by name or by what is inside | Convert money and units | Get back what you copied |
