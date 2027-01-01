@@ -104,26 +104,21 @@ pub fn spawn_listener_with_status(
     let status_handle = Arc::clone(&status);
 
     tokio::spawn(async move {
-        if portal::is_portal_available() {
-            if let Ok(mut guard) = status.write() {
-                *guard = HotkeyListenerStatus::PortalActive;
-            }
-            tracing::info!("Using XDG GlobalShortcuts portal for global hotkeys");
-            let portal_tx = tx.clone();
-            let portal_binding = Arc::clone(&binding);
-            let portal_result = tokio::task::spawn_blocking(move || {
-                portal::run_portal_listener(portal_tx, portal_binding)
+        let (portal_tx, portal_binding, portal_status) =
+            (tx.clone(), Arc::clone(&binding), Arc::clone(&status));
+        let portal_result = tokio::task::spawn_blocking(move || {
+            portal::run_portal_listener(&portal_tx, &portal_binding, &|| {
+                tracing::info!("The desktop listens for the shortcut");
+                if let Ok(mut guard) = portal_status.write() {
+                    *guard = HotkeyListenerStatus::PortalActive;
+                }
             })
-            .await;
-            match portal_result {
-                Ok(Ok(())) => return,
-                Ok(Err(err)) => {
-                    tracing::warn!(error = %err, "XDG GlobalShortcuts portal unavailable; falling back to evdev");
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "XDG GlobalShortcuts task failed; falling back to evdev");
-                }
-            }
+        })
+        .await;
+        match portal_result {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => tracing::info!(%error, "No shortcut from the desktop; reading keyboards instead"),
+            Err(error) => tracing::warn!(%error, "The shortcut listener failed; reading keyboards instead"),
         }
 
         let key_state = Arc::new(Mutex::new(SharedKeyState::default()));
@@ -220,6 +215,11 @@ pub fn spawn_listener_with_status(
     });
 
     (rx, status_handle)
+}
+
+/// Call this after changing the binding, so that the desktop hears of it.
+pub fn binding_changed() {
+    portal::wake();
 }
 
 pub fn default_binding() -> HotkeyBinding {
