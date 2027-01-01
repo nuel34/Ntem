@@ -315,10 +315,12 @@ function Calculation(props: {
 
 export default function Launcher({
   settings,
+  newerVersion,
   onChange,
   onOpenSettings,
 }: {
   settings: AppSettings;
+  newerVersion: string | null;
   onChange: (change: Partial<AppSettings>) => Promise<boolean>;
   onOpenSettings: () => void;
 }) {
@@ -1196,6 +1198,21 @@ export default function Launcher({
               )}
             </>
           )
+        )}
+        {newerVersion && view === "root" && !actions && !change && !confirming && (
+          <button
+            className="hint news"
+            onClick={() =>
+              api.openDownloadPage().then(
+                () => getCurrentWindow().hide(),
+                (reason: unknown) => setError(String(reason)),
+              )
+            }
+            title="Open the download page"
+            type="button"
+          >
+            Ntem {newerVersion} is out
+          </button>
         )}
         <button className="hint" onClick={onOpenSettings} type="button">
           Settings <kbd>Ctrl ,</kbd>

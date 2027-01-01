@@ -96,6 +96,9 @@ export const api = {
   clearRecent: () => invoke("clear_recent_items"),
   extensions: () => invoke<Extensions>("list_extensions"),
   openExtensionsFolder: () => invoke("open_extensions_folder"),
+  /** The version that is out, if it is newer than this one. */
+  newerVersion: () => invoke<string | null>("newer_version"),
+  openDownloadPage: () => invoke("open_download_page"),
   copy: (text: string) => invoke("copy_to_clipboard", { text }),
   snippets: () => invoke<Snippet[]>("list_snippets"),
   saveSnippet: (snippet: {

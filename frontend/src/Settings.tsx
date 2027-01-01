@@ -6,6 +6,7 @@ import {
   ClipboardSwitch,
   ConfirmButton,
   LayoutSetting,
+  NewVersionSetting,
   Row,
   ShortcutSetting,
   Switch,
@@ -26,7 +27,9 @@ const PAGES: Array<[Page, string, IconName]> = [
   ["keys", "Keys", "keyboard"],
 ];
 
-function GeneralPage(props: SettingsProps) {
+type NewerVersion = { newerVersion: string | null };
+
+function GeneralPage(props: SettingsProps & NewerVersion) {
   const [cleared, setCleared] = useState(false);
   return (
     <>
@@ -41,6 +44,7 @@ function GeneralPage(props: SettingsProps) {
           onChange={(searchFiles) => void props.onChange({ searchFiles })}
         />
       </Row>
+      <NewVersionSetting {...props} />
       <Row
         detail="Things you open often move up the list. Kept on this computer."
         title="Recent items"
@@ -492,7 +496,9 @@ function KeysPage() {
   );
 }
 
-export default function Settings(props: SettingsProps & { error: string; onClose: () => void }) {
+export default function Settings(
+  props: SettingsProps & NewerVersion & { error: string; onClose: () => void },
+) {
   const [page, setPage] = useState<Page>("general");
   const sectionRef = useRef<HTMLElement>(null);
   // Tab then goes straight to the first setting.

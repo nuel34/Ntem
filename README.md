@@ -45,6 +45,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Extensions** — add results from your own programs, in any language. See [Writing a Ntem extension](docs/extensions.md).
 - **Themes** — light, dark, or matching the desktop. On Omarchy, Ntem takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
+- **New versions** — Ntem asks GitHub at most once a day whether a newer version is out, and says so at the bottom of its window and in Settings. It only links to the download page; nothing is downloaded or installed. You can turn this off on the welcome screen or in Settings.
 - **Settings** — changes are saved as you make them, in the user's application config directory. Open them with `Ctrl+,`.
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter on the one you want. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
 - **Pasting** — on Hyprland, Sway and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME and KDE, it is copied for you to paste. To only copy, press `Tab`, or turn off “Paste right away” in Settings.

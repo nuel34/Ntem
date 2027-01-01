@@ -40,6 +40,7 @@ use ntem_core::{
     currencies, desktop_exec, exchange_rates,
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
+    new_version,
     packages::{self, Catalogue},
     updates::Updates,
     rank::Ranker,
@@ -158,6 +159,22 @@ fn open_extensions_folder(app: tauri::AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&folder)
         .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
     open_with_desktop(folder)
+}
+
+/// The version that is out, if it is newer than this one.
+#[tauri::command(async)]
+fn newer_version(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("new-version.json");
+    Ok(new_version::newer_than(env!("CARGO_PKG_VERSION"), &cache))
+}
+
+#[tauri::command(async)]
+fn open_download_page() -> Result<(), String> {
+    open_with_desktop(new_version::PAGE)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -1435,6 +1452,8 @@ fn main() {
             desktop::set_autostart,
             list_extensions,
             open_extensions_folder,
+            newer_version,
+            open_download_page,
             list_snippets,
             save_snippet,
             delete_snippet,

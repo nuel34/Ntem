@@ -6,6 +6,7 @@ import {
   AutostartSetting,
   ClipboardSwitch,
   LayoutSetting,
+  NewVersionSetting,
   ShortcutSetting,
   ThemeSetting,
   type SettingsProps,
@@ -30,6 +31,7 @@ function Welcome(props: SettingsProps & { error: string; onDone: () => void }) {
         <ClipboardSwitch {...props} />
         <LayoutSetting {...props} />
         <ThemeSetting {...props} />
+        <NewVersionSetting {...props} />
       </div>
       <div className="actions">
         <button className="button primary" onClick={props.onDone} type="button">
@@ -49,6 +51,7 @@ function readableOn(colour: string) {
 export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
+  const [newerVersion, setNewerVersion] = useState<string | null>(null);
   const [inSettings, setInSettings] = useState(false);
   const [error, setError] = useState("");
 
@@ -71,6 +74,25 @@ export default function App() {
     window.addEventListener("focus", readPalette);
     return () => window.removeEventListener("focus", readPalette);
   }, []);
+
+  // Not before the welcome, where it can be turned off.
+  const looksForVersions = settings?.onboardingComplete && settings.tellNewVersions;
+  useEffect(() => {
+    if (!looksForVersions) return;
+    let stopped = false;
+    const look = () =>
+      void api.newerVersion().then(
+        (version) => !stopped && setNewerVersion(version),
+        () => {}, // Not worth a message; it is tried again later.
+      );
+    look();
+    window.addEventListener("focus", look);
+    return () => {
+      stopped = true;
+      setNewerVersion(null);
+      window.removeEventListener("focus", look);
+    };
+  }, [looksForVersions]);
 
   const openSettings = useCallback(() => {
     setError("");
@@ -130,9 +152,19 @@ export default function App() {
           settings={settings}
         />
       ) : inSettings ? (
-        <Settings {...shared} onClose={closeSettings} settings={settings} />
+        <Settings
+          {...shared}
+          newerVersion={newerVersion}
+          onClose={closeSettings}
+          settings={settings}
+        />
       ) : (
-        <Launcher onChange={change} onOpenSettings={openSettings} settings={settings} />
+        <Launcher
+          newerVersion={newerVersion}
+          onChange={change}
+          onOpenSettings={openSettings}
+          settings={settings}
+        />
       )}
     </main>
   );

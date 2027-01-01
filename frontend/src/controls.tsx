@@ -281,6 +281,37 @@ export function AutostartSetting({ onError }: { onError: (message: string) => vo
   );
 }
 
+export function NewVersionSetting({
+  settings,
+  newerVersion,
+  onChange,
+  onError,
+}: SettingsProps & { newerVersion?: string | null }) {
+  return (
+    <Row
+      detail="Asks GitHub at most once a day. Nothing is downloaded."
+      title={newerVersion ? `Ntem ${newerVersion} is out` : "Tell me about new versions"}
+    >
+      {newerVersion && (
+        <button
+          className="button"
+          onClick={() =>
+            api.openDownloadPage().catch((reason: unknown) => onError(String(reason)))
+          }
+          type="button"
+        >
+          Download page
+        </button>
+      )}
+      <Switch
+        checked={settings.tellNewVersions}
+        label="Tell me about new versions"
+        onChange={(tellNewVersions) => void onChange({ tellNewVersions })}
+      />
+    </Row>
+  );
+}
+
 export function ClipboardSwitch({ settings, onChange }: SettingsProps) {
   const history = settings.clipboardHistory;
   return (
