@@ -1,4 +1,4 @@
-# Publishes the newest release for apt and dnf, at https://nuel34.github.io/Ntem.
+# Publishes the newest release for apt, dnf and pacman, at https://nuel34.github.io/Ntem.
 # A release starts this; a pull request only tries it out, with a key of its own.
 name: Repository
 
@@ -27,7 +27,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c rpm
+          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c rpm pacman-package-manager libarchive-tools
           gh release download --dir packages --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
           gpg --batch --passphrase '' --quick-generate-key test rsa4096 sign 1d
           gpg --armor --export test > "$RUNNER_TEMP/test.asc"
@@ -59,12 +59,24 @@ jobs:
           dnf info --installed ntem | grep -i 'from repo.*ntem'
           ntem --help
           END
+          cat > "$RUNNER_TEMP/pacman.sh" <<'END'
+          set -eux
+          pacman-key --init
+          pacman-key --populate archlinux
+          curl -fsSL http://localhost:8000/ntem-signing-key.asc | pacman-key --add -
+          pacman-key --lsign-key "$(gpg --with-colons --show-keys /test/test.asc | awk -F: '/^fpr/ {print $10; exit}')"
+          printf '\n[ntem]\nSigLevel = Required\nServer = http://localhost:8000/arch\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm ntem
+          pacman -Qi ntem | grep 'Validated By.*Signature'
+          ntem --help
+          END
           try() { docker run --rm --network host -v "$RUNNER_TEMP:/test:ro" "$1" sh "/test/$2" > "$2-${1%:*}.log" 2>&1; }
           try debian:13 apt.sh & debian=$!
           try ubuntu:26.04 apt.sh & ubuntu=$!
           try fedora:44 dnf.sh & fedora=$!
+          try archlinux:latest pacman.sh & arch=$!
           failed=0
-          for job in $debian $ubuntu $fedora; do wait "$job" || failed=1; done
+          for job in $debian $ubuntu $fedora $arch; do wait "$job" || failed=1; done
           tail -n 25 ./*.log
           exit $failed
 
@@ -112,7 +124,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c
+          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c pacman-package-manager libarchive-tools
           gh release download --dir packages
           gpg --batch --import packaging/ntem-signing-key.asc
           cd packages

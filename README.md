@@ -77,10 +77,13 @@ sudo curl -fLo /etc/yum.repos.d/ntem.repo https://nuel34.github.io/Ntem/ntem.rep
 sudo dnf install ntem
 ```
 
-**Arch** and systems based on it, from the AUR with a helper such as `yay`:
+**Arch** and systems based on it. The first two commands make `pacman` trust Ntem's key:
 
 ```bash
-yay -S ntem-bin
+curl -fsSL https://nuel34.github.io/Ntem/ntem-signing-key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key A547B0F225475B65F00F7703CDCF5BD94F375EAB
+printf '\n[ntem]\nServer = https://nuel34.github.io/Ntem/arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu ntem
 ```
 
 The packages and the lists are signed. dnf shows the key the first time: its fingerprint is `A547 B0F2 2547 5B65 F00F 7703 CDCF 5BD9 4F37 5EAB`. You can also download a package from the [releases](https://github.com/nuel34/Ntem/releases), without automatic updates. On other systems, [build it](#build).
@@ -132,7 +135,7 @@ podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" debian:13 /src/packagin
 
 A tag such as `v0.2.0` makes all four on GitHub, signs them and publishes them as a release. The release notes tell how to check the signature.
 
-The release then starts `repository.yml`, which makes the site that apt and dnf install from (`packaging/repository.sh`) and publishes it with GitHub Pages. For the AUR, run `packaging/aur/update.sh <version>` on Arch and push `PKGBUILD` and `.SRCINFO` to `ntem-bin` there.
+The release then starts `repository.yml`, which makes the site that apt, dnf and pacman install from (`packaging/repository.sh`) and publishes it with GitHub Pages. `packaging/aur` is ready for the AUR, where Ntem is not yet: `update.sh <version>`, run on Arch, points it at a release.
 
 ---
 

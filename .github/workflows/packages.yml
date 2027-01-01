@@ -81,7 +81,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "Ntem ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md \
               dist/* packaging/ntem-signing-key.asc
-      - name: Publish it for apt and dnf
+      - name: Publish it for apt, dnf and pacman
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run repository.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Makes the site that apt and dnf install and update Ntem from, out of the
+# Makes the site that apt, dnf and pacman install and update Ntem from, out of the
 # signed packages of a release. Reads the private key from SIGNING_KEY.
-# Needs apt-ftparchive and createrepo_c.
+# Needs apt-ftparchive, createrepo_c and repo-add.
 # Usage: repository.sh <folder with packages> <new folder for the site> <its address>
 set -euo pipefail
 
@@ -61,6 +61,9 @@ gpgcheck=1
 repo_gpgcheck=1
 skip_if_unavailable=1
 EOF
+
+install -Dm644 -t arch "$packages"/ntem-*-x86_64.pkg.tar.zst{,.sig}
+repo-add --quiet --sign --key "$key" arch/ntem.db.tar.gz arch/*.pkg.tar.zst
 
 cat > index.html <<'EOF'
 <!doctype html>
