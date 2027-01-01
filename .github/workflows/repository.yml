@@ -125,7 +125,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c pacman-package-manager makepkg libarchive-tools
-          gh release download --dir packages
+          gh release download --dir packages --pattern '*'
           gpg --batch --import packaging/ntem-signing-key.asc
           cd packages
           gpg --batch --verify SHA256SUMS.asc SHA256SUMS
