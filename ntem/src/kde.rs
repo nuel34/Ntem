@@ -351,7 +351,7 @@ fn character(symbol: &str) -> Option<char> {
     if let (Some(one), None) = (all.next(), all.next()) {
         return Some(one);
     }
-    const NAMES: [(&str, char); 46] = [
+    const NAMES: [(&str, char); 47] = [
         ("exclam", '!'),
         ("quotedbl", '"'),
         ("numbersign", '#'),
@@ -398,6 +398,7 @@ fn character(symbol: &str) -> Option<char> {
         ("zcaron", 'ž'),
         ("uring", 'ů'),
         ("lstroke", 'ł'),
+        ("numerosign", '№'),
     ];
     NAMES.iter().find(|(name, _)| *name == symbol).map(|(_, one)| *one)
 }
@@ -673,6 +674,7 @@ mod tests {
         ];
         if !all_latin {
             let error = shortcuts.change(&all[..1]).unwrap_err();
+            println!("{error}");
             assert!(error.contains("Latin"), "{error}");
             all.retain(|one| !one.keys.key.starts_with("Key"));
         }

@@ -110,13 +110,44 @@ fn lists(text: &str) -> Vec<Vec<String>> {
         } else {
             // A key can also have a list of things to do.
             if !label.ends_with("actions") {
-                found.push(inside.split(',').map(|one| one.trim().to_string()).collect());
+                found.push(inside.split(',').map(|one| symbol(one.trim())).collect());
             }
             label = "";
         }
         rest = next;
     }
     found
+}
+
+/// Since 2026, symbols come as numbers, `0x76` and not `v`. This gives them the
+/// name or the character that the rest of Ntem looks for.
+fn symbol(text: &str) -> String {
+    const OTHERS: [(u32, &str); 10] = [
+        (0xffe1, "Shift_L"),
+        (0xffe3, "Control_L"),
+        (0x1b3, "ł"),
+        (0x1b9, "š"),
+        (0x1be, "ž"),
+        (0x1e8, "č"),
+        (0x1ec, "ě"),
+        (0x1f8, "ř"),
+        (0x1f9, "ů"),
+        (0x6b0, "№"),
+    ];
+    let Some(number) = text.strip_prefix("0x").and_then(|hex| u32::from_str_radix(hex, 16).ok())
+    else {
+        return text.to_string();
+    };
+    if let Some((_, name)) = OTHERS.iter().find(|(other, _)| *other == number) {
+        return name.to_string();
+    }
+    // The first ones are numbered as in Latin-1, and newer ones as in Unicode.
+    let latin = match number {
+        0x21..=0xff => char::from_u32(number),
+        0x0100_0100..=0x0100_024f => char::from_u32(number - 0x0100_0000),
+        _ => None,
+    };
+    latin.map_or_else(|| text.to_string(), String::from)
 }
 
 #[derive(Default)]
@@ -248,6 +279,16 @@ xkb_symbols "(unnamed)" {
         assert_eq!(keymap.key_of("x", 0, 45), 45);
         assert_eq!(keymap.symbols(2, 1), ["1", "exclam"]);
         assert!(keymap.symbols(3, 0).is_empty());
+
+        let text = "<LCTL> = 37;\n<AB04> = 55;\n<AE02> = 11;\nxkb_symbols {
+            key <LCTL> {	[ 0xffe3 ] };
+            key <AB04> { symbols[1]= [ 0x76, 0x56 ], symbols[2]= [ 0x6cd, 0x6ed ] };
+            key <AE02> {	[ 0x1ec, 0x32, 0xe9 ] }; };";
+        let keymap = Keymap::parse(text);
+        assert_eq!(keymap.key_of("v", 0, 1), 47);
+        assert_eq!(keymap.key_of("Control_L", 0, 1), 29);
+        assert_eq!(keymap.symbols(3, 0), ["ě", "2", "é"]);
+        assert_eq!(keymap.symbols(47, 1), ["0x6cd", "0x6ed"]);
         assert_eq!(Keymap::default().key_of("v", 0, 47), 47);
     }
 }

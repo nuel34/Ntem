@@ -31,7 +31,7 @@ if [ "$(id -u)" = 0 ]; then
     useradd -m person
     kwin_wayland --version || true
     failed=0
-    for layout in us us:dvorak fr ru us,ru; do
+    for layout in us us:dvorak fr cz ru us,ru; do
         echo "== Keyboard layout: $layout"
         setpriv --reuid=person --regid=person --init-groups env HOME=/home/person LAYOUT="$layout" \
             timeout 150 dbus-run-session -- "$0" || failed=1
