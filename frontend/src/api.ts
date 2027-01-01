@@ -48,7 +48,39 @@ export type ResultKind =
         action: { open: string } | { copy: string } | { run: string[] };
       };
     }
-  | { Snippet: { id: number; keyword: string; content: string } };
+  | { Snippet: { id: number; keyword: string; content: string } }
+  | {
+      Script: {
+        id: string;
+        mode: ScriptMode;
+        /** An emoji, or the full path of a picture. */
+        icon: string | null;
+        /** Whether to ask before it runs. */
+        confirm: boolean;
+        arguments: ScriptArgument[];
+      };
+    }
+  | { Player: { id: string; name: string; state: "playing" | "paused" | "stopped" } };
+
+export type ScriptMode = "fullOutput" | "compact" | "silent" | "inline" | "terminal";
+
+/** Something to fill in before a script runs. */
+export type ScriptArgument = {
+  type: "text" | "password" | "dropdown";
+  placeholder: string;
+  optional: boolean;
+  /** What a dropdown offers. */
+  data: Array<{ title: string; value: string }>;
+};
+
+export type Scripts = {
+  scripts: Array<{ id: string; title: string; package: string; mode: ScriptMode; icon: string | null }>;
+  /** Files that could not be used, with the reason. */
+  problems: Array<[string, string]>;
+};
+
+/** What a script whose output is shown has printed so far. */
+export type ScriptOutput = { run: number; text: string; running: boolean; failed: boolean };
 
 export type ResultItem = {
   title: string;
@@ -117,6 +149,18 @@ export const api = {
   clearRecent: () => invoke("clear_recent_items"),
   extensions: () => invoke<Extensions>("list_extensions"),
   openExtensionsFolder: () => invoke("open_extensions_folder"),
+  scripts: () => invoke<Scripts>("list_scripts"),
+  openScriptsFolder: () => invoke("open_scripts_folder"),
+  /** Gives the line to show, for scripts that show one. */
+  runScript: (id: string, values: string[]) =>
+    invoke<string | null>("run_script", { id, values }),
+  /** Its output comes as `ntem://script`, with the number given here. */
+  showScript: (id: string, values: string[], run: number) =>
+    invoke("show_script", { id, values, run }),
+  stopScript: (run: number) => invoke("stop_script", { run }),
+  searchMusic: (query: string) => invoke<ResultItem[]>("search_music", { query }),
+  controlPlayer: (player: string, what: "toggle" | "next" | "previous" | "show") =>
+    invoke("control_player", { player, what }),
   extensionList: () => invoke<ListedExtension[]>("fetch_extension_list"),
   installExtension: (id: string) => invoke("install_extension", { id }),
   removeExtension: (id: string) => invoke("remove_extension", { id }),

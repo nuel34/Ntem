@@ -2,7 +2,7 @@
 # The package from the release, as it was built and tested on GitHub.
 # After a release, update.sh sets the version and the checksum.
 pkgname=ntem-bin
-pkgver=0.6.1
+pkgver=0.7.0
 pkgrel=1
 pkgdesc='Keyboard launcher for apps, files, clipboard history and web searches'
 arch=(x86_64)
@@ -17,7 +17,7 @@ provides=("ntem=$pkgver")
 conflicts=(ntem)
 options=(!debug !strip)
 source=("$url/releases/download/v$pkgver/ntem-$pkgver-1-x86_64.pkg.tar.zst")
-sha256sums=('9726f6252c977897bedfe1f18e33683d60cb07d538c320de0c6b6b4b02ae92b6')
+sha256sums=('1241f6f6ff8b9485b0c33570d78b959daab5766b11cc9a99a0a713f2f6723c4d')
 
 package() {
     cp -r --no-preserve=ownership usr "$pkgdir/"

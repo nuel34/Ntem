@@ -8,6 +8,7 @@ import ClipboardPage from "./pages/Clipboard";
 import ExtensionsPage, { ExtensionPage, useExtensions } from "./pages/Extensions";
 import GeneralPage from "./pages/General";
 import KeyboardPage from "./pages/Keyboard";
+import ScriptsPage from "./pages/Scripts";
 import SearchPage from "./pages/Search";
 import ShortcutsPage from "./pages/Shortcuts";
 import SnippetsPage from "./pages/Snippets";
@@ -23,6 +24,7 @@ const PAGES: Array<[Page, string, IconName]> = [
   ["keyboard", "Keyboard", "keyboard"],
   ["clipboard", "Clipboard", "clipboard"],
   ["snippets", "Snippets", "snippet"],
+  ["scripts", "Scripts", "terminal"],
   ["web", "Web search", "web"],
   ["about", "About", "info"],
 ];
@@ -41,6 +43,7 @@ const SETTINGS: Array<[string, Page, string]> = [
   ["Paste right away", "clipboard", "copy enter"],
   ["Delete after", "clipboard", "days history"],
   ["Keep at most", "clipboard", "number items limit"],
+  ["Scripts folder", "scripts", "raycast script commands own bash python add"],
   ["Tell me about new versions", "about", "update newer"],
   ["What is new", "about", "changes version"],
   ["Something is wrong", "about", "bug problem report help"],
@@ -239,6 +242,7 @@ export default function Settings(
         {page === "keyboard" && <KeyboardPage />}
         {page === "clipboard" && <ClipboardPage {...props} />}
         {page === "snippets" && <SnippetsPage onError={props.onError} />}
+        {page === "scripts" && <ScriptsPage onError={props.onError} />}
         {page === "web" && <WebSearchPage {...props} />}
         {page === "about" && <AboutPage {...props} />}
         {page === "extensions" && <ExtensionsPage onError={props.onError} state={extensions} />}
