@@ -1,6 +1,6 @@
 # Writing a Ntem extension
 
-To use extensions that others made, open Settings → Extensions and choose Install. This page
+To use extensions that others made, open Settings → Add extensions and choose Install. This page
 is about making one.
 
 An extension is a folder with a small settings file and a program in any language.

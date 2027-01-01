@@ -46,7 +46,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
+- **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) through your desktop (GNOME 48, KDE Plasma), or by reading the keyboard where the system allows it. Elsewhere, [bind a key yourself](#desktop-shortcut).
 - **System Tray** — show Ntem, open its settings or quit from a desktop StatusNotifier/AppIndicator tray menu; closing the window only hides it, so clipboard history and the shortcut go on. To end Ntem, choose Quit in the tray menu or type `quit ntem`.
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
@@ -58,11 +58,14 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Clipboard History** — keeps copied text, rich text, images, and file references locally; search by typing `clipboard`, and press Enter on the one you want. Pause capture, choose retention (1, 7, or 30 days, or forever) and history limits, or clear saved entries in Settings. Copies that a password manager marks as secret are never saved.
 - **Pasting** — on Hyprland, Sway and X11, pressing Enter on a copied item, an emoji or a snippet puts it where you were typing, in terminals too. Elsewhere, such as on GNOME and KDE, it is copied for you to paste. To only copy, press `Ctrl+K`, or turn off “Paste right away” in Settings.
 - **Actions** — press `Ctrl+K` (or `Tab`) on a result for a small panel with everything you can do with it, and type to search it: open an app another way (such as Chrome’s “New Incognito Window”), pin it, give it a keyboard shortcut, show a file in its folder, copy its path, or delete a copied item.
-- **Keyboard shortcuts** — open any app or command from anywhere with keys of your own. Select it, press `Ctrl+K`, choose “Set a keyboard shortcut” and press the keys. They show next to the result, and Settings → Keys lists them all.
+- **Keyboard shortcuts** — open any app or command from anywhere with keys of your own. Select it, press `Ctrl+K`, choose “Set a keyboard shortcut” and press the keys. They show next to the result, and Settings → Shortcuts lists them all. There you can also give any command a short alias to type, or hide commands you never use.
   - Works on Hyprland, Sway and X11, without changing your desktop's configuration files. Ntem has to be running, so turn on starting at login.
   - If the app is open already, its keys switch to the window you used last instead of opening another. Apps that run in a terminal, and those whose desktop file does not say what their windows are called, may open again.
   - Ntem tells you when the keys are taken already. Sway does not let apps see that.
   - Other desktops, such as GNOME and KDE, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
+- **Hyper key** — turn it on in Settings → Keyboard, and holding Caps Lock counts as Ctrl, Alt, Shift and Super at once. Few programs use those together, so you get a whole keyboard of free shortcuts. A quick tap still turns capitals on and off. It works in every program, not only Ntem.
+  - Shift + Caps Lock is then the old Caps Lock, or the compose key if Caps Lock had that.
+  - Works on Hyprland, Sway and X11 (which needs `xkbcomp`). Your configuration files stay as they are, and turning it off brings the old key back.
 
 ---
 

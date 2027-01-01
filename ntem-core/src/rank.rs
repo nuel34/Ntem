@@ -20,6 +20,15 @@ impl Ranker {
         }
     }
 
+    /// A short name the person chose. All of it beats every other match, and the
+    /// start of it every match but an exact name.
+    pub fn alias_score(&self, alias: &str) -> Option<i64> {
+        match alias.strip_prefix(&self.query)? {
+            "" => Some(2000),
+            _ => Some(960),
+        }
+    }
+
     /// `usage` is the value from `UsageStore::score`.
     pub fn score(&self, title: &str, keywords: &[String], usage: f64) -> Option<i64> {
         let title = title.to_lowercase();
@@ -93,6 +102,16 @@ mod tests {
             ("Google Calls", &[], 1000.0),
         ];
         assert_eq!(order("cal", items), ["Calculator", "Calendar", "Google Calls"]);
+    }
+
+    #[test]
+    fn a_chosen_short_name_comes_first() {
+        let exact = Ranker::new("TE").alias_score("te").unwrap();
+        assert!(exact > Ranker::new("te").score("te", &[], 1e9).unwrap());
+        let start = Ranker::new("t").alias_score("te").unwrap();
+        assert!(start > Ranker::new("t").score("terminal", &[], 1e9).unwrap());
+        assert!(start < Ranker::new("t").score("t", &[], 0.0).unwrap());
+        assert_eq!(Ranker::new("tex").alias_score("te"), None);
     }
 
     #[test]

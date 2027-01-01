@@ -54,7 +54,8 @@ export default function App() {
   const [newerVersion, setNewerVersion] = useState<string | null>(null);
   /** What a keyboard shortcut has just asked for. */
   const [asked, setAsked] = useState<ResultItem | null>(null);
-  const [inSettings, setInSettings] = useState(false);
+  /** Open at the app or command with this name, if it is not empty. */
+  const [inSettings, setInSettings] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -96,23 +97,23 @@ export default function App() {
     };
   }, [looksForVersions]);
 
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((name = "") => {
     setError("");
-    setInSettings(true);
+    setInSettings(name);
   }, []);
   // The tray menu has an entry for them.
   useEffect(() => {
-    const stop = listen("ntem://settings", openSettings);
+    const stop = listen("ntem://settings", () => openSettings());
     return () => void stop.then((unlisten) => unlisten());
   }, [openSettings]);
   useEffect(() => {
     const stop = listen<ResultItem>("ntem://open", ({ payload }) => {
-      setInSettings(false);
+      setInSettings(null);
       setAsked(payload);
     });
     return () => void stop.then((unlisten) => unlisten());
   }, []);
-  const closeSettings = useCallback(() => setInSettings(false), []);
+  const closeSettings = useCallback(() => setInSettings(null), []);
 
   async function change(changes: Partial<AppSettings>) {
     if (!settings) return false;
@@ -168,9 +169,10 @@ export default function App() {
           onDone={() => void change({ onboardingComplete: true })}
           settings={settings}
         />
-      ) : inSettings ? (
+      ) : inSettings !== null ? (
         <Settings
           {...shared}
+          at={inSettings}
           newerVersion={newerVersion}
           onClose={closeSettings}
           settings={settings}
