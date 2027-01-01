@@ -544,6 +544,8 @@ mod tests {
         };
         let control = code_of(0xffe3);
         let press = |codes: &[u8]| {
+            // Pressed again at the moment it is let go, a key counts as held down.
+            std::thread::sleep(Duration::from_millis(20));
             let events = codes
                 .iter()
                 .map(|code| (xproto::KEY_PRESS_EVENT, *code))
