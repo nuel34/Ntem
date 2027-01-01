@@ -235,6 +235,21 @@ fn newer_version(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(new_version::newer_than(env!("CARGO_PKG_VERSION"), &cache))
 }
 
+#[tauri::command]
+fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command(async)]
+fn open_project_page(page: String) -> Result<(), String> {
+    open_with_desktop(match page.as_str() {
+        "code" => "https://github.com/nuel34/Ntem",
+        "changes" => "https://github.com/nuel34/Ntem/releases",
+        "problems" => "https://github.com/nuel34/Ntem/issues",
+        _ => return Err("There is no such page".to_string()),
+    })
+}
+
 #[tauri::command(async)]
 fn open_download_page() -> Result<(), String> {
     open_with_desktop(new_version::PAGE)
@@ -371,17 +386,41 @@ fn snippet_to_result(snippet: Snippet) -> ResultItem {
     }
 }
 
+/// The ID of an app or a command, which are what settings can be about.
+fn id_of(item: &ResultItem) -> Option<&String> {
+    match &item.kind {
+        ResultKind::Application { id, .. } | ResultKind::Command { id } => Some(id),
+        _ => None,
+    }
+}
+
+fn is_hidden(settings: &AppSettings, item: &ResultItem) -> bool {
+    id_of(item).is_some_and(|id| settings.hidden.contains(id))
+}
+
+/// Every command and app, for the list in Settings.
+#[tauri::command(async)]
+fn list_items(index: State<'_, LauncherIndex>) -> Result<Vec<ResultItem>, String> {
+    let applications = index
+        .applications
+        .read()
+        .map_err(|_| "Application index lock was poisoned".to_string())?;
+    Ok(index.commands.iter().chain(applications.iter()).cloned().collect())
+}
+
 /// What the launcher shows before anything is typed: pinned apps, recently
 /// used ones, then Ntem's own commands.
 fn home_results(
     index: &LauncherIndex,
     usage: &UsageStore,
-    pinned: &[String],
+    settings: &AppSettings,
 ) -> Result<Vec<ResultItem>, String> {
     let applications = index
         .applications
         .read()
         .map_err(|_| "Application index lock was poisoned".to_string())?;
+    let pinned = &settings.pinned_apps;
+    let is_shown = |item: &&ResultItem| !is_hidden(settings, item);
     let is_own = |item: &&ResultItem| {
         matches!(&item.kind, ResultKind::Command { id } if id.starts_with("ntem.") && id != "ntem.quit")
     };
@@ -392,11 +431,13 @@ fn home_results(
     };
     let mut pinned_apps: Vec<_> = applications
         .iter()
+        .filter(is_shown)
         .filter_map(|item| Some((pin_of(item)?, item)))
         .collect();
     pinned_apps.sort_by_key(|(position, _)| *position);
     let mut recent: Vec<_> = applications
         .iter()
+        .filter(is_shown)
         .filter(|item| pin_of(item).is_none())
         .map(|item| (usage.score(&item.kind), item))
         .filter(|(score, _)| *score > 0.0)
@@ -406,7 +447,7 @@ fn home_results(
         .into_iter()
         .map(|(_, item)| item)
         .chain(recent.into_iter().take(5).map(|(_, item)| item))
-        .chain(index.commands.iter().filter(is_own))
+        .chain(index.commands.iter().filter(is_own).filter(is_shown))
         .cloned()
         .collect())
 }
@@ -738,7 +779,7 @@ fn search_results(
     let query = query.trim();
     let settings = settings.get()?;
     if query.is_empty() {
-        return home_results(&index, &usage, &settings.pinned_apps);
+        return home_results(&index, &usage, &settings);
     }
     if let Ok(mut latest) = index.latest_query.lock() {
         *latest = query.to_string();
@@ -769,6 +810,9 @@ fn search_results(
         .map(|loaded| loaded.extensions.clone())
         .map_err(|_| "Extension lock was poisoned".to_string())?;
     for extension in &extensions {
+        if settings.extensions_off.contains(&extension.id) {
+            continue;
+        }
         if let Some(rest) = after_prefix(query, &[&extension.keyword]) {
             std::thread::sleep(TYPING_PAUSE);
             if index.latest_query.lock().is_ok_and(|latest| *latest != query) {
@@ -866,6 +910,7 @@ fn search_results(
     let mut matches: Vec<_> = applications
         .iter()
         .chain(index.commands.iter())
+        .filter(|item| !is_hidden(&settings, item))
         .filter_map(|item| {
             let used = usage.score(&item.kind);
             let score = match &item.kind {
@@ -880,12 +925,16 @@ fn search_results(
                     ranker.score(&item.title, &keywords, used)
                 }
                 _ => None,
-            }?;
-            Some((score, item))
+            };
+            let alias = id_of(item)
+                .and_then(|id| settings.aliases.get(id))
+                .and_then(|alias| ranker.alias_score(alias));
+            Some((score.max(alias)?, item))
         })
         .collect();
     let keyword_items: Vec<_> = extensions
         .iter()
+        .filter(|extension| !settings.extensions_off.contains(&extension.id))
         .map(|extension| (&extension.name, &extension.keyword, &extension.description))
         .map(|(name, keyword, about)| keyword_item(name.clone(), keyword, about.clone()))
         .chain(settings.web_shortcuts.iter().map(|shortcut| {
@@ -1618,6 +1667,9 @@ fn main() {
             open_extension_code,
             newer_version,
             open_download_page,
+            list_items,
+            version,
+            open_project_page,
             list_snippets,
             save_snippet,
             delete_snippet,

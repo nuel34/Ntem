@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
@@ -41,6 +41,15 @@ pub struct AppSettings {
     /// Keys that open an app or a command from anywhere.
     #[serde(default)]
     pub shortcuts: Vec<Shortcut>,
+    /// Short names for apps and commands, by their ID.
+    #[serde(default)]
+    pub aliases: BTreeMap<String, String>,
+    /// The IDs of apps and commands that are left out of the results.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    /// The folder names of extensions that are turned off.
+    #[serde(default)]
+    pub extensions_off: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +98,9 @@ impl Default for AppSettings {
             web_shortcuts: web_search::default_shortcuts(),
             pinned_apps: Vec::new(),
             shortcuts: Vec::new(),
+            aliases: BTreeMap::new(),
+            hidden: Vec::new(),
+            extensions_off: Vec::new(),
         }
     }
 }
@@ -126,7 +138,31 @@ impl AppSettings {
         self.hotkey.to_binding()?;
         web_search::validate(&self.web_shortcuts)?;
         self.validate_shortcuts()?;
+        self.validate_aliases()?;
+        if self.hidden.iter().any(|id| id == "ntem.settings") {
+            return Err("Settings can't be hidden, or you could not get back to them".to_string());
+        }
         self.clipboard_history.validate()
+    }
+
+    fn validate_aliases(&self) -> Result<(), String> {
+        let mut seen = HashSet::new();
+        for alias in self.aliases.values() {
+            if alias.is_empty() || alias.chars().count() > 30 || alias.trim() != alias {
+                return Err("An alias has 1 to 30 letters, with no space around it".to_string());
+            }
+            if alias.chars().any(char::is_control) || alias.to_lowercase() != *alias {
+                return Err("An alias has small letters only".to_string());
+            }
+            let first = alias.split(' ').next().unwrap_or_default();
+            if web_search::RESERVED_KEYWORDS.contains(&first) {
+                return Err(format!("Ntem already uses “{first}” for something else"));
+            }
+            if !seen.insert(alias) {
+                return Err(format!("Something else already has the alias “{alias}”"));
+            }
+        }
+        Ok(())
     }
 
     fn validate_shortcuts(&self) -> Result<(), String> {
@@ -553,5 +589,28 @@ mod tests {
         assert!(check(vec![shortcut(&["super"], "Space")]).unwrap_err().contains("shows ntem"));
         let twice = vec![shortcut(&["ctrl", "alt"], "KeyB"), shortcut(&["alt", "ctrl"], "KeyB")];
         assert_eq!(check(twice).unwrap_err(), "alt + ctrl + b already opens “find files”");
+    }
+
+    #[test]
+    fn aliases_are_plain_and_belong_to_one_thing() {
+        let with = |aliases: &[(&str, &str)]| {
+            let mut settings = AppSettings::default();
+            for (item, alias) in aliases {
+                settings.aliases.insert(item.to_string(), alias.to_string());
+            }
+            settings.validate()
+        };
+        assert!(with(&[("kitty", "te"), ("ntem.files", "my files")]).is_ok());
+        assert!(with(&[("kitty", "te"), ("foot", "te")]).is_err());
+        for wrong in ["", " te", "TE", "a\nb", "clipboard", "file x", &"a".repeat(31)] {
+            assert!(with(&[("kitty", wrong)]).is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn the_way_to_settings_stays() {
+        let hidden = |id: &str| AppSettings { hidden: vec![id.to_string()], ..AppSettings::default() };
+        assert!(hidden("ntem.emoji").validate().is_ok());
+        assert!(hidden("ntem.settings").validate().is_err());
     }
 }

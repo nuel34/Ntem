@@ -471,25 +471,86 @@ button.hint:hover {
 .settings nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 8px;
+  min-height: 0;
   border-right: 1px solid var(--line);
+}
+.nav-top {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 10px 8px 6px;
+}
+.nav-top input,
+.items-bar input,
+.alias-field {
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  font-size: 13px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.nav-top input {
+  flex: 1;
+}
+.nav-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  padding: 2px 8px 10px;
+  overflow-y: auto;
+}
+.nav-list h2 {
+  flex: none;
+  padding: 10px 10px 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.nav-list > p {
+  padding: 8px 10px;
+  color: var(--muted);
 }
 .settings nav button {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 32px;
   padding: 0 10px;
   color: var(--muted);
   text-align: left;
   border-radius: 8px;
 }
+.settings nav .nav-top button {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
 .settings nav button:hover {
   color: var(--fg);
 }
-.settings nav .nav-back {
-  margin-bottom: 10px;
+.settings nav .off {
+  opacity: 0.55;
+}
+.settings nav .nav-found {
+  height: 42px;
+  color: var(--fg);
+}
+.nav-found > span {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.nav-found small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.settings nav .nav-found:hover {
+  background: var(--raised);
 }
 .settings nav [aria-current] {
   color: var(--fg);
@@ -699,6 +760,99 @@ button.hint:hover {
   color: var(--muted);
 }
 .keys code {
+  color: var(--muted);
+}
+
+.found {
+  background: var(--selected);
+  border-radius: 8px;
+  box-shadow: 0 0 0 6px var(--selected);
+}
+.settings section.fills {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+/* The list of apps and commands */
+.items-bar {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  padding: 2px 0 8px;
+}
+.items-bar input {
+  flex: 1;
+  height: 32px;
+}
+.items {
+  flex: 1;
+  min-height: 0;
+  margin-right: -24px;
+  padding: 0 24px 16px 0;
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+}
+.item + .item {
+  border-top: 1px solid var(--line);
+}
+.item .result-icon,
+.item .result-icon img {
+  width: 22px;
+  height: 22px;
+}
+.item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item.off .item-name,
+.item.off .result-icon {
+  opacity: 0.5;
+}
+.alias-field {
+  flex: none;
+  width: 88px;
+  height: 28px;
+}
+.alias-field:not(:hover, :focus, :not(:placeholder-shown)),
+.item-keys:not(:hover, .recording) {
+  background: none;
+  border-color: transparent;
+}
+.item-keys {
+  flex: none;
+  width: 136px;
+  height: 28px;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.item-keys.unset:not(:hover) {
+  color: var(--muted);
+}
+.item-keys.recording {
+  border-color: var(--accent);
+}
+.item .switch,
+.item-always {
+  flex: none;
+  width: 40px;
+}
+.alias {
   color: var(--muted);
 }
 

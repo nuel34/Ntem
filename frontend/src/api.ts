@@ -123,6 +123,11 @@ export const api = {
   openExtensionCode: (id: string) => invoke("open_extension_code", { id }),
   /** The version that is out, if it is newer than this one. */
   newerVersion: () => invoke<string | null>("newer_version"),
+  /** Every command and app. */
+  items: () => invoke<ResultItem[]>("list_items"),
+  version: () => invoke<string>("version"),
+  openProjectPage: (page: "code" | "changes" | "problems") =>
+    invoke("open_project_page", { page }),
   openDownloadPage: () => invoke("open_download_page"),
   /** What to run for an item in the keyboard settings of a desktop. */
   shortcutCommand: (item: string) => invoke<string>("shortcut_command", { item }),

@@ -1,31 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIcon, canManagePackages, canPaste, canSetShortcuts, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
+import { api, canManagePackages, canPaste, canSetShortcuts, type PackagePlan, type PackageProgress, type ResultItem } from "./api";
 import Icon, { type IconName } from "./Icon";
+import { COMMAND_ICONS, commandId, ResultIcon, settingsId } from "./items";
 import { formatHotkey, readHotkey, type AppSettings, type Shortcut } from "./settings";
 
-const COMMAND_ICONS: Record<string, IconName> = {
-  "ntem.files": "folder",
-  "ntem.files-on": "folder",
-  "ntem.wifi": "wifi",
-  "ntem.bluetooth": "bluetooth",
-  "ntem.packages": "install",
-  "ntem.uninstall": "uninstall",
-  "ntem.updates": "update",
-  "ntem.aur": "package",
-  "ntem.windows": "windows",
-  "ntem.about": "info",
-  "ntem.emoji": "smile",
-  "ntem.clipboard": "clipboard",
-  "ntem.snippets": "snippet",
-  "ntem.settings": "settings",
-  "ntem.quit": "power",
-  "system.lock": "lock",
-  "system.sleep": "moon",
-  "system.reboot": "restart",
-  "system.shutdown": "power",
-};
 
 /** Commands that close everything, so they ask for a second Enter. */
 const NEEDS_CONFIRMATION: Record<string, string> = {
@@ -255,51 +235,6 @@ type Action = {
   run: () => Promise<unknown>;
 };
 
-/** What can have a keyboard shortcut. */
-function shortcutId(item: ResultItem) {
-  if ("Application" in item.kind) return item.kind.Application.id;
-  const id = commandId(item);
-  // The others are not commands of their own, but ways to go on typing.
-  return /^(ntem|system)\.[a-z]+$/.test(id) ? id : "";
-}
-
-const commandId = (item?: ResultItem) =>
-  item && "Command" in item.kind ? item.kind.Command.id : "";
-
-function ResultIcon({ item, fallback }: { item: ResultItem; fallback: IconName }) {
-  const name =
-    "Application" in item.kind
-      ? item.kind.Application.icon
-      : "Window" in item.kind
-        ? item.kind.Window.icon
-        : null;
-  const [source, setSource] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setSource(null);
-    if (name) {
-      void appIcon(name).then((icon) => {
-        if (!cancelled) setSource(icon);
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [name]);
-
-  return (
-    <span className="result-icon">
-      {"Emoji" in item.kind ? (
-        <span className="emoji">{item.kind.Emoji.text}</span>
-      ) : source ? (
-        <img alt="" onError={() => setSource(null)} src={source} />
-      ) : (
-        <Icon name={fallback} />
-      )}
-    </span>
-  );
-}
 
 /** The question on the left and the answer on the right, large enough to read at a glance. */
 function Calculation(props: {
@@ -343,7 +278,8 @@ export default function Launcher({
   onChange: (change: Partial<AppSettings>) => Promise<boolean>;
   /** Fails when the keys are taken. */
   onShortcuts: (shortcuts: Shortcut[]) => Promise<void>;
-  onOpenSettings: () => void;
+  /** Opens the settings, at the app or command with this name if there is one. */
+  onOpenSettings: (name?: string) => void;
 }) {
   const compact = settings.layout === "compact";
   const [query, setQuery] = useState("");
@@ -733,8 +669,14 @@ export default function Launcher({
   }
 
   function shortcutActions(item: ResultItem): Action[] {
-    const id = shortcutId(item);
+    const id = settingsId(item);
     if (!id) return [];
+    const alias: Action = {
+      label: settings.aliases[id] ? `Change the alias “${settings.aliases[id]}”` : "Set an alias",
+      icon: "settings",
+      goesOn: true,
+      run: async () => onOpenSettings(item.title),
+    };
     if (!setsShortcuts) {
       return [
         {
@@ -744,6 +686,7 @@ export default function Launcher({
           closes: true,
           run: async () => api.copy(await api.shortcutCommand(id)),
         },
+        alias,
       ];
     }
     const { shortcuts } = settings;
@@ -766,6 +709,7 @@ export default function Launcher({
             },
           ]
         : []),
+      alias,
     ];
   }
 
@@ -781,7 +725,7 @@ export default function Launcher({
     const keys = readHotkey(event.nativeEvent);
     if (!keys) return;
     if (typeof keys === "string") return setError(keys);
-    const id = shortcutId(item);
+    const id = settingsId(item);
     setBusy("Setting the shortcut…");
     setError("");
     try {
@@ -1076,7 +1020,7 @@ export default function Launcher({
   }
 
   const shortcutOf = (item: ResultItem) => {
-    const id = shortcutId(item);
+    const id = settingsId(item);
     const shortcut = id && settings.shortcuts.find((one) => one.item === id);
     return shortcut ? formatHotkey(shortcut.keys) : "";
   };
@@ -1182,7 +1126,7 @@ export default function Launcher({
           <button
             aria-label="Settings"
             className="search-settings"
-            onClick={onOpenSettings}
+            onClick={() => onOpenSettings()}
             title="Settings (Ctrl+,)"
             type="button"
           >
@@ -1235,6 +1179,9 @@ export default function Launcher({
                     )}
                     <span className="result-title">{item.title}</span>
                     <span className="result-subtitle">{item.subtitle}</span>
+                    {settings.aliases[settingsId(item)] && (
+                      <code className="alias">{settings.aliases[settingsId(item)]}</code>
+                    )}
                     {shortcutOf(item) && <kbd>{shortcutOf(item)}</kbd>}
                     <span className="result-label">{label}</span>
                   </>
@@ -1415,7 +1362,7 @@ export default function Launcher({
             Ntem {newerVersion} is out
           </button>
         )}
-        <button className="hint" onClick={onOpenSettings} type="button">
+        <button className="hint" onClick={() => onOpenSettings()} type="button">
           Settings <kbd>Ctrl ,</kbd>
         </button>
       </footer>

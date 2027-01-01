@@ -30,6 +30,12 @@ export type AppSettings = {
   pinnedApps: string[];
   /** Keys that open an app or a command from anywhere. */
   shortcuts: Shortcut[];
+  /** Short names for apps and commands, by their ID. */
+  aliases: Record<string, string>;
+  /** The IDs of apps and commands that are left out of the results. */
+  hidden: string[];
+  /** The folder names of extensions that are turned off. */
+  extensionsOff: string[];
 };
 
 const supportedKeys = new Set([
