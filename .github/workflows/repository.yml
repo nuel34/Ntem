@@ -27,7 +27,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c rpm pacman-package-manager libarchive-tools
+          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c rpm pacman-package-manager makepkg libarchive-tools
           gh release download --dir packages --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
           gpg --batch --passphrase '' --quick-generate-key test rsa4096 sign 1d
           gpg --armor --export test > "$RUNNER_TEMP/test.asc"
@@ -124,7 +124,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c pacman-package-manager libarchive-tools
+          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c pacman-package-manager makepkg libarchive-tools
           gh release download --dir packages
           gpg --batch --import packaging/ntem-signing-key.asc
           cd packages
