@@ -1,27 +1,27 @@
 A keyboard launcher for Linux: apps, files, clipboard history, snippets, sums and web searches.
 
-## New in 0.6.1
+## New in 0.7.0
 
-Security fixes, so updating is recommended:
-
-- An outside library Ntem is built with, `cookie`, had a known weakness and is updated.
-- Ntem's window can now only load its own code and pictures, as a second line of defence.
-
-## New in 0.6.0
-
-- **Install, uninstall and update software** with your system's own package manager. Each has a list of
-  its own: type `install firefox`, `uninstall firefox` or `update` and a space.
-  - Works with `pacman`, `apt`, `dnf`, `zypper`, `apk` and `xbps`. On Arch it can also search the AUR if
-    `yay` or `paru` is installed, and on Omarchy it lists Omarchy's own installers.
-  - Update everything, or tick the packages you want with `Space`.
-  - Ntem shows what else would be removed, and how much it downloads where the system tells. Your
-    system's own password window asks once, and Ntem never sees the password. The rest happens in the
-    background, and Ntem tells you when it is done. Needs `polkit`, which most desktops already have.
-- **About this system:** type `about` to see the computer, processor, graphics, memory, storage and
-  versions, and copy any of it.
-- **Tray menu:** it now opens the settings too.
+- **Updates with your system.** Ntem can now be installed with `apt`, `dnf` and `pacman`, and is then updated
+  along with everything else. See Install below.
+- **Keyboard shortcuts for apps and commands.** Select one, press `Ctrl+K`, choose "Set a keyboard shortcut"
+  and press the keys. If the app is open already, its keys switch to its window instead of opening another.
+  - Works on Hyprland, Sway and X11. Elsewhere, Ntem gives you the command to enter in your desktop's settings.
+- **Everything you can do with a result, in one list.** `Ctrl+K` opens a small panel, and typing searches it.
+  `Tab` still works.
+- **GNOME 48 and KDE Plasma:** Ntem can now ask the desktop for its own shortcut, which never worked before.
+  It is not yet tried on a real GNOME or KDE computer, so please
+  [tell](https://github.com/nuel34/Ntem/issues) if it does not work for you.
+- **New versions:** Ntem says when a newer version is out. It asks GitHub at most once a day, downloads nothing
+  by itself, and can be turned off in Settings.
 
 ## Install
+
+To get updates along with the rest of your system, follow
+[Install in the README](https://github.com/nuel34/Ntem#install). If you installed an earlier version from a file,
+do the same once; your settings stay.
+
+Or download a single package from here:
 
 | System | File | Install |
 |---|---|---|
