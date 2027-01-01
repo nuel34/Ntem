@@ -1,0 +1,33 @@
+pkgbase = ntem-bin
+	pkgdesc = Keyboard launcher for apps, files, clipboard history and web searches
+	pkgver = 0.6.1
+	pkgrel = 1
+	url = https://github.com/nuel34/Ntem
+	arch = x86_64
+	license = MIT
+	depends = cairo
+	depends = curl
+	depends = dbus
+	depends = gdk-pixbuf2
+	depends = glib2
+	depends = glibc
+	depends = gtk3
+	depends = hicolor-icon-theme
+	depends = libayatana-appindicator
+	depends = libgcc
+	depends = libsoup3
+	depends = webkit2gtk-4.1
+	depends = xdg-utils
+	optdepends = brightnessctl: set the screen brightness
+	optdepends = wireplumber: set the volume
+	optdepends = networkmanager: join Wi-Fi networks
+	optdepends = bluez: connect Bluetooth devices
+	optdepends = polkit: install software without a terminal
+	provides = ntem=0.6.1
+	conflicts = ntem
+	options = !debug
+	options = !strip
+	source = https://github.com/nuel34/Ntem/releases/download/v0.6.1/ntem-0.6.1-1-x86_64.pkg.tar.zst
+	sha256sums = 9726f6252c977897bedfe1f18e33683d60cb07d538c320de0c6b6b4b02ae92b6
+
+pkgname = ntem-bin
