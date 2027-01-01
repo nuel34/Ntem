@@ -13,6 +13,7 @@ mod secret_clipboard;
 mod wifi;
 mod windows;
 mod settings;
+mod shortcuts;
 mod system_tray;
 
 use arboard::{Clipboard, ImageData};
@@ -31,7 +32,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Manager, State, WindowEvent};
+use shortcuts::Shortcuts;
+use tauri::{Emitter, Manager, State, WindowEvent};
 use tracing_subscriber::EnvFilter;
 use ntem_core::{
     app_index::{desktop_files, index_applications},
@@ -40,6 +42,7 @@ use ntem_core::{
     currencies, desktop_exec, exchange_rates,
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
+    new_version,
     packages::{self, Catalogue},
     updates::Updates,
     rank::Ranker,
@@ -160,6 +163,22 @@ fn open_extensions_folder(app: tauri::AppHandle) -> Result<(), String> {
     open_with_desktop(folder)
 }
 
+/// The version that is out, if it is newer than this one.
+#[tauri::command(async)]
+fn newer_version(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| error.to_string())?
+        .join("new-version.json");
+    Ok(new_version::newer_than(env!("CARGO_PKG_VERSION"), &cache))
+}
+
+#[tauri::command(async)]
+fn open_download_page() -> Result<(), String> {
+    open_with_desktop(new_version::PAGE)
+}
+
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
@@ -187,14 +206,21 @@ fn get_settings(store: State<'_, SettingsStore>) -> Result<AppSettings, String> 
     store.get()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_settings(
     settings: AppSettings,
     app: tauri::AppHandle,
     store: State<'_, SettingsStore>,
     history: State<'_, ClipboardHistoryStore>,
+    shortcuts: State<'_, Shortcuts>,
 ) -> Result<(), String> {
-    let search_files_changed = store.get()?.search_files != settings.search_files;
+    let before = store.get()?;
+    let search_files_changed = before.search_files != settings.search_files;
+    settings.validate()?;
+    // The desktop has the last word, so nothing is saved that it refuses.
+    if before.shortcuts != settings.shortcuts && shortcuts::are_possible() {
+        shortcuts.change(&settings.shortcuts)?;
+    }
     store.save(settings.clone())?;
     if search_files_changed {
         refresh_index(&app);
@@ -970,6 +996,96 @@ async fn paste_copied(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether Ntem can set keyboard shortcuts on this desktop.
+#[tauri::command]
+fn can_set_shortcuts() -> bool {
+    shortcuts::are_possible()
+}
+
+/// What to run for an item in the keyboard settings of other desktops.
+#[tauri::command]
+fn shortcut_command(item: &str) -> String {
+    shortcuts::command(item)
+}
+
+<<<<<<< HEAD
+/// Opens an app or a command for its shortcut, or for `ntem --open`. An app
+/// that is open already comes to the front instead.
+=======
+/// Opens an app or a command for its shortcut, or for `ntem --open`.
+>>>>>>> origin/main
+fn open_by_id(app: &tauri::AppHandle, id: &str) {
+    let index = app.state::<LauncherIndex>();
+    let is_it = |item: &&ResultItem| match &item.kind {
+        ResultKind::Application { id: other, .. } | ResultKind::Command { id: other } => other == id,
+        _ => false,
+    };
+    let item = index.commands.iter().find(is_it).cloned().or_else(|| {
+        let applications = index.applications.read().ok()?;
+        let found = applications.iter().find(is_it).cloned();
+        found
+    });
+    let Some(item) = item else {
+        let id = id.to_string();
+        std::thread::spawn(move || package_job::notify("Ntem can't open that", &format!("{id} is no longer there")));
+        return;
+    };
+    // The window shows Ntem's own screens, and asks before a restart.
+    let in_window = matches!(&item.kind, ResultKind::Command { id } if !["system.lock", "system.sleep"].contains(&id.as_str()));
+    if in_window {
+        let app = app.clone();
+        let _ = app.clone().run_on_main_thread(move || {
+            system_tray::show_window(&app);
+            let _ = app.emit("ntem://open", item);
+        });
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+<<<<<<< HEAD
+        if switch_to_app(&app, &item.kind).await {
+            return;
+        }
+=======
+>>>>>>> origin/main
+        let title = item.title.clone();
+        let result = launch_result(app.clone(), item, None, None, app.state(), app.state(), app.state()).await;
+        if let Err(error) = result {
+            package_job::notify(&format!("Could not open {title}"), &error);
+        }
+    });
+}
+
+<<<<<<< HEAD
+/// Whether the app had a window to switch to. Some desktops do not tell, and
+/// then it is opened as usual.
+async fn switch_to_app(app: &tauri::AppHandle, kind: &ResultKind) -> bool {
+    let Some(window) = windows::list().ok().and_then(|open| windows::of_app(open, kind)) else {
+        return false;
+    };
+    if let Err(error) = switch_to_window(app, &window.id).await {
+        tracing::info!(%error, "Opening the app instead");
+        return false;
+    }
+    if let Err(error) = app.state::<UsageStore>().record(kind) {
+        tracing::warn!(%error, "This item will not count as recently used");
+    }
+    true
+}
+
+/// Ntem holds on to the keyboard while it shows, so it has to go first.
+async fn switch_to_window(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(true) {
+            window.hide().map_err(|error| error.to_string())?;
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    }
+    windows::switch_to(id)
+}
+
+=======
+>>>>>>> origin/main
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
     app.exit(0);
@@ -1070,14 +1186,7 @@ async fn open_result(
         }
         ResultKind::Emoji { text } | ResultKind::Detail { text } => copy_text(text).await,
         ResultKind::Package { .. } => Err("Software changes have a way of their own".to_string()),
-        ResultKind::Window { id, .. } => {
-            // Ntem holds on to the keyboard while it shows, so it has to go first.
-            if let Some(window) = app.get_webview_window("main") {
-                window.hide().map_err(|error| error.to_string())?;
-            }
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            windows::switch_to(&id)
-        }
+        ResultKind::Window { id, .. } => switch_to_window(app, &id).await,
         ResultKind::Web { url } => open_address(&url),
         ResultKind::Extension { id, action } => match action {
             ExtensionAction::Copy(text) => copy_text(text).await,
@@ -1278,16 +1387,25 @@ fn main() {
 
     let mut request = instance::Request::Show;
     let mut start_hidden = false;
-    for argument in std::env::args().skip(1) {
+    let mut arguments = std::env::args().skip(1);
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
+            "--open" => match arguments.next().as_deref().and_then(shortcuts::decode) {
+                Some(id) if !id.is_empty() => request = instance::Request::Open(id),
+                _ => {
+                    eprintln!("--open needs the ID of an app or a command");
+                    std::process::exit(2);
+                }
+            },
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
             package_job::ARGUMENT => std::process::exit(package_job::run()),
             job_root::ALLOW => std::process::exit(job_root::allow()),
             job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
             _ => {
-                eprintln!("Usage: ntem [--toggle | --background]");
+                eprintln!("Usage: ntem [--toggle | --open <id> | --background]");
                 eprintln!("  --toggle      show or hide the launcher, starting Ntem if needed");
+                eprintln!("  --open <id>   open an app or a command, such as ntem.files");
                 eprintln!("  --background  start without showing the launcher");
                 std::process::exit(if argument == "--help" { 0 } else { 2 });
             }
@@ -1299,7 +1417,7 @@ fn main() {
             if std::os::unix::net::UnixStream::connect(path).is_ok() {
                 return;
             }
-        } else if instance::send(path, request) {
+        } else if instance::send(path, &request) {
             return;
         }
     }
@@ -1335,10 +1453,9 @@ fn main() {
             let settings_store =
                 SettingsStore::load(settings_path).map_err(std::io::Error::other)?;
             let hotkey_binding = settings_store.hotkey_binding();
-            let clipboard_settings = settings_store
-                .get()
-                .map_err(std::io::Error::other)?
-                .clipboard_history;
+            let settings = settings_store.get().map_err(std::io::Error::other)?;
+            let (clipboard_settings, saved_shortcuts) =
+                (settings.clipboard_history, settings.shortcuts);
             app.manage(settings_store);
 
             let history_path = app.path().app_data_dir()?.join("clipboard-history.json");
@@ -1389,6 +1506,7 @@ fn main() {
                     let _ = app_handle.run_on_main_thread(move || match request {
                         instance::Request::Show => system_tray::show_window(&app),
                         instance::Request::Toggle => system_tray::toggle_window(&app),
+                        instance::Request::Open(id) => open_by_id(&app, &id),
                     });
                 });
                 match result {
@@ -1399,9 +1517,16 @@ fn main() {
                 }
             }
 
+            let handle = app.handle().clone();
+            let shortcuts = Shortcuts::new(move |id| open_by_id(&handle, id));
+            shortcuts.start(&saved_shortcuts);
+            app.manage(shortcuts);
+
             // The window is created hidden (tauri.conf.json) for `--background`.
-            if !start_hidden {
-                system_tray::show_window(app.handle());
+            match &request {
+                instance::Request::Open(id) => open_by_id(app.handle(), id),
+                _ if !start_hidden => system_tray::show_window(app.handle()),
+                _ => {}
             }
 
             Ok(())
@@ -1435,6 +1560,8 @@ fn main() {
             desktop::set_autostart,
             list_extensions,
             open_extensions_folder,
+            newer_version,
+            open_download_page,
             list_snippets,
             save_snippet,
             delete_snippet,
@@ -1461,6 +1588,8 @@ fn main() {
             search_file_contents,
             launch_result,
             can_paste,
+            can_set_shortcuts,
+            shortcut_command,
             quit
         ])
         .run(tauri::generate_context!())

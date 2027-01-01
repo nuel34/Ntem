@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, canPaste, type Extensions, type Snippet } from "./api";
+import { api, canPaste, canSetShortcuts, type Extensions, type Snippet } from "./api";
 import {
   AutostartSetting,
   Choice,
   ClipboardSwitch,
   ConfirmButton,
   LayoutSetting,
+  NewVersionSetting,
   Row,
   ShortcutSetting,
   Switch,
@@ -13,7 +14,12 @@ import {
   type SettingsProps,
 } from "./controls";
 import Icon, { type IconName } from "./Icon";
-import type { ClipboardMaxItems, ClipboardRetentionDays, WebShortcut } from "./settings";
+import {
+  formatHotkey,
+  type ClipboardMaxItems,
+  type ClipboardRetentionDays,
+  type WebShortcut,
+} from "./settings";
 
 type Page = "general" | "clipboard" | "snippets" | "web" | "extensions" | "keys";
 
@@ -26,7 +32,9 @@ const PAGES: Array<[Page, string, IconName]> = [
   ["keys", "Keys", "keyboard"],
 ];
 
-function GeneralPage(props: SettingsProps) {
+type NewerVersion = { newerVersion: string | null };
+
+function GeneralPage(props: SettingsProps & NewerVersion) {
   const [cleared, setCleared] = useState(false);
   return (
     <>
@@ -41,6 +49,7 @@ function GeneralPage(props: SettingsProps) {
           onChange={(searchFiles) => void props.onChange({ searchFiles })}
         />
       </Row>
+      <NewVersionSetting {...props} />
       <Row
         detail="Things you open often move up the list. Kept on this computer."
         title="Recent items"
@@ -450,7 +459,7 @@ function ExtensionsPage({ onError }: { onError: (message: string) => void }) {
 const KEYS: Array<[string, string]> = [
   ["Move through the results", "↑ ↓"],
   ["Open or copy the selected result", "Enter"],
-  ["More actions for a result", "Tab"],
+  ["Actions for a result", "Ctrl K"],
   ["Clear the search, then hide Ntem", "Esc"],
   ["Open settings", "Ctrl ,"],
 ];
@@ -464,9 +473,34 @@ const COMMANDS: Array<[string, string]> = [
   ["Screen brightness", "brightness 40%"],
 ];
 
-function KeysPage() {
+function KeysPage({ settings, onChange }: SettingsProps) {
+  const [possible, setPossible] = useState(true);
+  useEffect(() => void canSetShortcuts().then(setPossible), []);
+  const { shortcuts } = settings;
   return (
     <>
+      <h2>Your shortcuts</h2>
+      {shortcuts.map((shortcut) => (
+        <Row key={shortcut.item} title={shortcut.name}>
+          <kbd>{formatHotkey(shortcut.keys)}</kbd>
+          <button
+            aria-label={`Remove the shortcut of ${shortcut.name}`}
+            className="button"
+            onClick={() =>
+              void onChange({ shortcuts: shortcuts.filter((one) => one !== shortcut) })
+            }
+            type="button"
+          >
+            Remove
+          </button>
+        </Row>
+      ))}
+      <p className="keys-help">
+        {possible
+          ? "Open an app or a command with keys of your own, from anywhere. Select it in the search, press Ctrl K and choose “Set a keyboard shortcut”."
+          : "This desktop sets shortcuts itself. Select an app or a command in the search, press Ctrl K and choose “Copy command for a shortcut”. Then add it in your desktop’s keyboard settings."}
+      </p>
+      <h2>In Ntem</h2>
       <dl className="keys">
         {KEYS.map(([meaning, keys]) => (
           <div key={meaning}>
@@ -492,7 +526,9 @@ function KeysPage() {
   );
 }
 
-export default function Settings(props: SettingsProps & { error: string; onClose: () => void }) {
+export default function Settings(
+  props: SettingsProps & NewerVersion & { error: string; onClose: () => void },
+) {
   const [page, setPage] = useState<Page>("general");
   const sectionRef = useRef<HTMLElement>(null);
   // Tab then goes straight to the first setting.
@@ -539,7 +575,7 @@ export default function Settings(props: SettingsProps & { error: string; onClose
         {page === "snippets" && <SnippetsPage onError={props.onError} />}
         {page === "web" && <WebPage {...props} />}
         {page === "extensions" && <ExtensionsPage onError={props.onError} />}
-        {page === "keys" && <KeysPage />}
+        {page === "keys" && <KeysPage {...props} />}
       </section>
     </div>
   );

@@ -1,0 +1,141 @@
+# Publishes the newest release for apt, dnf and pacman, at https://nuel34.github.io/Ntem.
+# A release starts this; a pull request only tries it out, with a key of its own.
+name: Repository
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['packaging/repository.sh', 'packaging/sign.sh', 'packaging/aur/**', '.github/workflows/repository.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-${{ github.ref }}
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make a site from the newest release, signed with a throwaway key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c rpm pacman-package-manager makepkg libarchive-tools
+          gh release download --dir packages --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
+          gpg --batch --passphrase '' --quick-generate-key test rsa4096 sign 1d
+          gpg --armor --export test > "$RUNNER_TEMP/test.asc"
+          export PUBLIC_KEY="$RUNNER_TEMP/test.asc"
+          SIGNING_KEY=$(gpg --batch --armor --export-secret-keys test)
+          export SIGNING_KEY
+          packaging/sign.sh packages
+          packaging/repository.sh packages site http://localhost:8000
+          find site -type f
+          python3 -m http.server 8000 --directory site > /dev/null 2>&1 &
+      - name: Install from it on each system
+        run: |
+          cat > "$RUNNER_TEMP/apt.sh" <<'END'
+          set -eux
+          export DEBIAN_FRONTEND=noninteractive
+          . /etc/os-release
+          apt-get update -q
+          apt-get install -qy --no-install-recommends ca-certificates curl
+          curl -fsSLo /etc/apt/sources.list.d/ntem.sources "http://localhost:8000/$VERSION_CODENAME.sources"
+          apt-get update -q --error-on=any
+          apt-get install -qy --no-install-recommends ntem
+          apt-cache policy ntem | grep localhost:8000
+          ntem --help
+          END
+          cat > "$RUNNER_TEMP/dnf.sh" <<'END'
+          set -eux
+          curl -fsSLo /etc/yum.repos.d/ntem.repo http://localhost:8000/ntem.repo
+          dnf -qy install --setopt=install_weak_deps=False ntem
+          dnf info --installed ntem | grep -i 'from repo.*ntem'
+          ntem --help
+          END
+          cat > "$RUNNER_TEMP/pacman.sh" <<'END'
+          set -eux
+          pacman-key --init
+          pacman-key --populate archlinux
+          curl -fsSL http://localhost:8000/ntem-signing-key.asc | pacman-key --add -
+          pacman-key --lsign-key "$(gpg --with-colons --show-keys /test/test.asc | awk -F: '/^fpr/ {print $10; exit}')"
+          printf '\n[ntem]\nSigLevel = Required\nServer = http://localhost:8000/arch\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm ntem
+          pacman -Qi ntem | grep 'Validated By.*Signature'
+          ntem --help
+          END
+          try() { docker run --rm --network host -v "$RUNNER_TEMP:/test:ro" "$1" sh "/test/$2" > "$2-${1%:*}.log" 2>&1; }
+          try debian:13 apt.sh & debian=$!
+          try ubuntu:26.04 apt.sh & ubuntu=$!
+          try fedora:44 dnf.sh & fedora=$!
+          try archlinux:latest pacman.sh & arch=$!
+          failed=0
+          for job in $debian $ubuntu $fedora $arch; do wait "$job" || failed=1; done
+          tail -n 25 ./*.log
+          exit $failed
+
+  aur:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and install the AUR package
+        run: |
+          docker run --rm -i -v "$PWD/packaging/aur:/src:ro" archlinux:latest bash -eux <<'END'
+          pacman -Syu --noconfirm --needed base-devel namcap
+          useradd -m builder
+          install -d -o builder /build
+          install -o builder -m644 /src/PKGBUILD /build
+          cd /build
+          runuser -u builder -- makepkg --printsrcinfo | diff - /src/.SRCINFO
+          runuser -u builder -- makepkg --nodeps
+          namcap PKGBUILD ./*.pkg.tar.zst
+          pacman -U --noconfirm ./ntem-bin-*.pkg.tar.zst
+          ntem --help
+          test -f /usr/share/licenses/ntem-bin/LICENSE
+          END
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the newest release and check its signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends apt-utils createrepo-c pacman-package-manager makepkg libarchive-tools
+          gh release download --dir packages --pattern '*'
+          gpg --batch --import packaging/ntem-signing-key.asc
+          cd packages
+          gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+      - name: Make the site
+        env:
+          SIGNING_KEY: ${{ secrets.NTEM_SIGNING_KEY }}
+        run: packaging/repository.sh packages site https://nuel34.github.io/Ntem
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

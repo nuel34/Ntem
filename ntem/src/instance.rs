@@ -10,24 +10,33 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Show,
     Toggle,
+    /// Opens the app or command with this ID.
+    Open(String),
 }
 
+/// Far more than any ID needs.
+const LONGEST: u64 = 2048;
+
 impl Request {
-    fn as_byte(self) -> u8 {
+    fn to_bytes(&self) -> Vec<u8> {
         match self {
-            Self::Show => b's',
-            Self::Toggle => b't',
+            Self::Show => b"s".to_vec(),
+            Self::Toggle => b"t".to_vec(),
+            Self::Open(id) => [b"o", id.as_bytes()].concat(),
         }
     }
 
-    fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            b's' => Some(Self::Show),
-            b't' => Some(Self::Toggle),
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        match bytes.split_first()? {
+            (b's', []) => Some(Self::Show),
+            (b't', []) => Some(Self::Toggle),
+            (b'o', id) if !id.is_empty() => {
+                Some(Self::Open(String::from_utf8(id.to_vec()).ok()?))
+            }
             _ => None,
         }
     }
@@ -39,9 +48,9 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 /// Passes `request` to the running copy. Returns `false` if there is none.
-pub fn send(path: &Path, request: Request) -> bool {
+pub fn send(path: &Path, request: &Request) -> bool {
     UnixStream::connect(path)
-        .and_then(|mut stream| stream.write_all(&[request.as_byte()]))
+        .and_then(|mut stream| stream.write_all(&request.to_bytes()))
         .is_ok()
 }
 
@@ -53,11 +62,11 @@ pub fn listen(path: &Path, handle: impl Fn(Request) + Send + 'static) -> std::io
     std::thread::Builder::new()
         .name("ntem-instance".to_string())
         .spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let mut byte = [0];
+            for stream in listener.incoming().flatten() {
+                let mut bytes = Vec::new();
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-                if stream.read_exact(&mut byte).is_ok() {
-                    if let Some(request) = Request::from_byte(byte[0]) {
+                if stream.take(LONGEST).read_to_end(&mut bytes).is_ok() {
+                    if let Some(request) = Request::from_bytes(&bytes) {
                         handle(request);
                     }
                 }
@@ -75,12 +84,12 @@ mod tests {
     fn requests_reach_the_running_copy_and_replace_a_stale_socket() {
         let path = std::env::temp_dir().join(format!("ntem-test-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        assert!(!send(&path, Request::Toggle));
+        assert!(!send(&path, &Request::Toggle));
 
         drop(UnixListener::bind(&path).unwrap());
         // A program that another test starts just now can hold it open a moment.
         let started = std::time::Instant::now();
-        while send(&path, Request::Toggle) {
+        while send(&path, &Request::Toggle) {
             assert!(started.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -88,12 +97,15 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         listen(&path, move |request| tx.send(request).unwrap()).unwrap();
         UnixStream::connect(&path).unwrap().write_all(b"?").unwrap();
-        assert!(send(&path, Request::Toggle));
-        assert!(send(&path, Request::Show));
+        assert!(send(&path, &Request::Toggle));
+        assert!(send(&path, &Request::Show));
+        let open = Request::Open("Google Photos".to_string());
+        assert!(send(&path, &open));
 
         let wait = Duration::from_secs(2);
         assert_eq!(rx.recv_timeout(wait).unwrap(), Request::Toggle);
         assert_eq!(rx.recv_timeout(wait).unwrap(), Request::Show);
+        assert_eq!(rx.recv_timeout(wait).unwrap(), open);
         std::fs::remove_file(&path).unwrap();
     }
 }

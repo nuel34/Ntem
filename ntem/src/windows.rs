@@ -1,6 +1,7 @@
 //! Lists the open windows and switches to one. Hyprland, Sway and X11 allow
 //! this; other Wayland desktops, such as GNOME, keep it to themselves.
 
+use ntem_core::{desktop_exec, ResultKind};
 use serde_json::Value;
 use std::{error::Error, process::Command};
 use x11rb::{
@@ -23,13 +24,14 @@ pub struct ActiveWindow {
     pub pid: Option<u32>,
 }
 
-enum Desktop {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Desktop {
     Hyprland,
     Sway,
     X11,
 }
 
-fn desktop() -> Option<Desktop> {
+pub fn desktop() -> Option<Desktop> {
     let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     if is_set("HYPRLAND_INSTANCE_SIGNATURE") {
         Some(Desktop::Hyprland)
@@ -68,6 +70,25 @@ pub fn list() -> Result<Vec<Window>, String> {
     Ok(windows)
 }
 
+/// The window of `app` that was used last, if it has one open.
+pub fn of_app(windows: Vec<Window>, app: &ResultKind) -> Option<Window> {
+    let ResultKind::Application { exec, terminal, id, window_class, .. } = app else {
+        return None;
+    };
+    // With more to it, a command may be a terminal or a browser that runs the
+    // app, and any window of that would match.
+    let command = desktop_exec::parse(exec, "", None);
+    let program = match command.as_slice() {
+        [program] if !terminal => program.rsplit('/').next(),
+        _ => None,
+    };
+    let names = [window_class.as_deref(), Some(id.as_str()), program];
+    let place = names.into_iter().flatten().filter(|name| !name.is_empty()).find_map(|name| {
+        windows.iter().position(|window| window.app.eq_ignore_ascii_case(name))
+    })?;
+    windows.into_iter().nth(place)
+}
+
 pub fn switch_to(id: &str) -> Result<(), String> {
     let digits = id.strip_prefix("0x").unwrap_or(id);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -95,7 +116,7 @@ pub fn switch_to(id: &str) -> Result<(), String> {
     }
 }
 
-fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
+pub fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(arguments)
         .output()
@@ -279,6 +300,37 @@ mod tests {
         let sway = sway.replace(r#""pid":8,"#, r#""pid":8,"focused":true,"#);
         assert_eq!(active_on_sway(&sway), focused("XTerm", 8));
         assert!(switch_to("0xa\" })").is_err());
+    }
+
+    #[test]
+    fn finds_the_window_of_an_app() {
+        let app = |id: &str, exec: &str, class: Option<&str>| ResultKind::Application {
+            exec: exec.into(),
+            icon: None,
+            terminal: false,
+            keywords: Vec::new(),
+            id: id.into(),
+            actions: Vec::new(),
+            window_class: class.map(Into::into),
+        };
+        let found = |app: &ResultKind| {
+            let open = ["foot", "web-chat", "Web", "org.papers", "web"];
+            let open = open.iter().enumerate().map(|(at, app)| Window {
+                id: at.to_string(),
+                title: String::new(),
+                app: app.to_string(),
+            });
+            of_app(open.collect(), app).map(|window| window.id)
+        };
+        // The one used last, however it is written.
+        assert_eq!(found(&app("browser", "/usr/bin/web-stable %U", Some("web"))).as_deref(), Some("2"));
+        // A web app has windows of its own, not those of the browser.
+        assert_eq!(found(&app("Chat", "web --app=chat", Some("web-chat"))).as_deref(), Some("1"));
+        assert_eq!(found(&app("Mail", "web --app=mail", Some("web-mail"))), None);
+        assert_eq!(found(&app("org.papers", "papers %U", Some("Old"))).as_deref(), Some("3"));
+        assert_eq!(found(&app("terminal", "/usr/bin/foot", None)).as_deref(), Some("0"));
+        assert_eq!(found(&app("notes", "foot notes", None)), None);
+        assert_eq!(found(&ResultKind::Command { id: "foot".into() }), None);
     }
 
     /// Needs an X server with a window manager and a window called "one" below

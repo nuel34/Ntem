@@ -118,6 +118,7 @@ fn read_application(path: &Path, id: &str) -> Option<ResultItem> {
                 .collect(),
             id: id.to_string(),
             actions: actions.collect(),
+            window_class: text("StartupWMClass"),
         },
     })
 }
@@ -226,6 +227,20 @@ mod tests {
             exec: "web --private".to_string(),
         };
         assert_eq!(actions, [private]);
+    }
+
+    #[test]
+    fn records_what_the_windows_are_called() {
+        let dirs = TempDirs::new("class");
+        dirs.write(
+            "system/applications/chat.desktop",
+            "Name=Chat\nExec=web --app=chat\nStartupWMClass=web-chat",
+        );
+
+        let ResultKind::Application { window_class, .. } = dirs.index().remove(0).kind else {
+            panic!("expected an application");
+        };
+        assert_eq!(window_class.as_deref(), Some("web-chat"));
     }
 
     #[test]
