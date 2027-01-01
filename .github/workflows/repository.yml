@@ -1,9 +1,12 @@
 # Publishes the newest release for apt, dnf and pacman, at https://nuel34.github.io/Ntem.
-# A release starts this; a pull request only tries it out, with a key of its own.
+# A release starts this, and so does a change to the extensions; a pull request only tries it out, with a key of its own.
 name: Repository
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['extensions/**', 'packaging/extension-list.py']
   pull_request:
     paths: ['packaging/repository.sh', 'packaging/sign.sh', 'packaging/aur/**', '.github/workflows/repository.yml']
 
@@ -105,7 +108,7 @@ jobs:
           END
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -133,7 +136,9 @@ jobs:
       - name: Make the site
         env:
           SIGNING_KEY: ${{ secrets.NTEM_SIGNING_KEY }}
-        run: packaging/repository.sh packages site https://nuel34.github.io/Ntem
+        run: |
+          packaging/repository.sh packages site https://nuel34.github.io/Ntem
+          packaging/extension-list.py extensions site/extensions
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site

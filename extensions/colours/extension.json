@@ -1,0 +1,14 @@
+{
+  "name": "Colours",
+  "keyword": "color",
+  "description": "Turn a colour such as #7c5cff or rgb(124, 92, 255) into other ways of writing it",
+  "author": "nuel34",
+  "version": 1,
+  "needs": [
+    "python3"
+  ],
+  "command": [
+    "python3",
+    "colours.py"
+  ]
+}

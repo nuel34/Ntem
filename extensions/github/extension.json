@@ -1,0 +1,15 @@
+{
+  "name": "GitHub",
+  "keyword": "github",
+  "description": "Open your repositories, or find others. Uses the gh program, signed in",
+  "author": "nuel34",
+  "version": 1,
+  "needs": [
+    "python3",
+    "gh"
+  ],
+  "command": [
+    "python3",
+    "github.py"
+  ]
+}

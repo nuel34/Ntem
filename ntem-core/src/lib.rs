@@ -9,6 +9,7 @@ pub mod desktop_exec;
 pub mod emoji;
 pub mod exchange_rates;
 pub mod units;
+pub mod extension_list;
 pub mod extensions;
 pub mod file_search;
 pub mod new_version;

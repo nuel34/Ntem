@@ -50,7 +50,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **System Tray** — show Ntem, open its settings or quit from a desktop StatusNotifier/AppIndicator tray menu; closing the window only hides it, so clipboard history and the shortcut go on. To end Ntem, choose Quit in the tray menu or type `quit ntem`.
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
-- **Extensions** — add results from your own programs, in any language. See [Writing a Ntem extension](docs/extensions.md).
+- **Extensions** — install more from a list in Settings, such as Docker, GitHub and stopping a frozen program, or write your own in any language. See [Writing a Ntem extension](docs/extensions.md).
 - **Themes** — light, dark, or matching the desktop. On Omarchy, Ntem takes on the colours of the current theme.
 - **First-run welcome** — covers the shortcut, starting at login, clipboard history and theme; all can be changed later.
 - **New versions** — Ntem asks GitHub at most once a day whether a newer version is out, and says so at the bottom of its window and in Settings. It only links to the download page; nothing is downloaded or installed. You can turn this off on the welcome screen or in Settings.
@@ -250,7 +250,7 @@ Ntem/
 ## Roadmap
 
 - [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
-- [x] **Extensions** — results from your own programs ([guide](docs/extensions.md))
+- [x] **Extensions** — a list to install from, and your own programs ([guide](docs/extensions.md))
 - [x] **Clipboard History** — searchable text, rich text, image, and file-reference history, persisted across sessions with configurable retention and size limits
 - [x] **Snippet Manager** — text snippets with keyword triggers
 - [x] **Calculator** — inline arithmetic evaluation in the search results

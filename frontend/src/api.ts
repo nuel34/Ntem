@@ -72,8 +72,28 @@ export type Palette = {
 };
 
 export type Extensions = {
-  extensions: Array<{ id: string; name: string; keyword: string; description: string }>;
+  extensions: Array<{
+    id: string;
+    name: string;
+    keyword: string;
+    description: string;
+    /** Its version in Ntem's own list, if it was installed from there. */
+    listed_version: number | null;
+  }>;
   problems: Array<[string, string]>;
+};
+
+/** An extension that can be installed from Ntem's own list. */
+export type ListedExtension = {
+  id: string;
+  name: string;
+  keyword: string;
+  description: string;
+  author: string;
+  version: number;
+  command: string[];
+  /** Programs it needs that are not on this computer. */
+  missing: string[];
 };
 
 export type HotkeyStatus =
@@ -97,6 +117,10 @@ export const api = {
   clearRecent: () => invoke("clear_recent_items"),
   extensions: () => invoke<Extensions>("list_extensions"),
   openExtensionsFolder: () => invoke("open_extensions_folder"),
+  extensionList: () => invoke<ListedExtension[]>("fetch_extension_list"),
+  installExtension: (id: string) => invoke("install_extension", { id }),
+  removeExtension: (id: string) => invoke("remove_extension", { id }),
+  openExtensionCode: (id: string) => invoke("open_extension_code", { id }),
   /** The version that is out, if it is newer than this one. */
   newerVersion: () => invoke<string | null>("newer_version"),
   openDownloadPage: () => invoke("open_download_page"),

@@ -4,7 +4,7 @@
 //! its output. A result can open or copy something, or call the program again
 //! with `<command> run <arguments>`. See `docs/extensions.md`.
 
-use crate::{web_search::check_keyword, ResultItem, ResultKind};
+use crate::{extension_list, web_search::check_keyword, ResultItem, ResultKind};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -31,7 +31,10 @@ pub struct Extension {
     #[serde(default)]
     pub description: String,
     #[serde(skip_serializing)]
-    command: Vec<String>,
+    pub(crate) command: Vec<String>,
+    /// Its version in Ntem's own list, if it was installed from there.
+    #[serde(skip_deserializing)]
+    pub listed_version: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -65,6 +68,8 @@ pub fn load(folder: &Path) -> Loaded {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
+        // One that is being installed or removed.
+        .filter(|path| !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')))
         .collect();
     dirs.sort();
 
@@ -94,7 +99,7 @@ pub fn load(folder: &Path) -> Loaded {
     loaded
 }
 
-fn read_extension(id: &str, dir: PathBuf) -> Result<Extension, String> {
+pub(crate) fn read_extension(id: &str, dir: PathBuf) -> Result<Extension, String> {
     let text = fs::read_to_string(dir.join("extension.json"))
         .map_err(|error| format!("Could not read extension.json: {error}"))?;
     let mut extension: Extension = serde_json::from_str(&text)
@@ -104,6 +109,7 @@ fn read_extension(id: &str, dir: PathBuf) -> Result<Extension, String> {
         return Err("extension.json has an empty command".to_string());
     }
     extension.id = id.to_string();
+    extension.listed_version = extension_list::installed_version(&dir);
     extension.dir = dir;
     Ok(extension)
 }

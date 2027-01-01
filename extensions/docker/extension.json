@@ -1,0 +1,15 @@
+{
+  "name": "Docker",
+  "keyword": "docker",
+  "description": "See your containers, and start or stop them",
+  "author": "nuel34",
+  "version": 1,
+  "needs": [
+    "python3",
+    "docker"
+  ],
+  "command": [
+    "python3",
+    "docker.py"
+  ]
+}
