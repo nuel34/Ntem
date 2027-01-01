@@ -163,7 +163,9 @@ fn is_on(layout: &str) -> bool {
 fn with_hyper(layout: &str) -> Option<String> {
     let (start, end) = caps(layout)?;
     // Some have the key for typing accents and signs here, and need it.
-    let (symbol, action) = if layout[start..end].contains("Multi_key") {
+    // Hyprland gives the number of a sign in place of its name.
+    let key = &layout[start..end];
+    let (symbol, action) = if key.contains("Multi_key") || key.contains("0xff20") {
         ("Multi_key", "NoAction()")
     } else {
         ("Caps_Lock", "LockMods(modifiers=Lock)")
@@ -535,6 +537,8 @@ mod tests {
         let accents = "key <CAPS> { type= \"TWO_LEVEL\", symbols[1]= [ { a, b }, Multi_key ],\n actions[1]= [ LockMods(modifiers=Lock), NoAction() ] };\nx";
         let changed = with_hyper(accents).unwrap();
         assert!(changed.contains("[ NoSymbol, Multi_key ]") && changed.ends_with("};\nx"));
+        let numbers = accents.replace("Multi_key", "0xff20");
+        assert_eq!(with_hyper(&numbers).unwrap(), changed);
         assert_eq!(with_hyper("key <LFSH> { [ Shift_L ] };"), None);
         assert_eq!(with_hyper("key <CAPS> { [ Caps_Lock ]"), None);
     }
