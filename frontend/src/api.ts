@@ -100,8 +100,16 @@ export const api = {
   /** The version that is out, if it is newer than this one. */
   newerVersion: () => invoke<string | null>("newer_version"),
   openDownloadPage: () => invoke("open_download_page"),
+<<<<<<< HEAD
   /** What to run for an item in the keyboard settings of a desktop. */
   shortcutCommand: (item: string) => invoke<string>("shortcut_command", { item }),
+=======
+<<<<<<< HEAD
+  /** What to run for an item in the keyboard settings of a desktop. */
+  shortcutCommand: (item: string) => invoke<string>("shortcut_command", { item }),
+=======
+>>>>>>> origin/main
+>>>>>>> origin/main
   copy: (text: string) => invoke("copy_to_clipboard", { text }),
   snippets: () => invoke<Snippet[]>("list_snippets"),
   saveSnippet: (snippet: {

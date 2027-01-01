@@ -52,13 +52,56 @@ Ntem was called Vela until December 2026. It moves your old settings and history
 - **Actions** — press `Ctrl+K` (or `Tab`) on a result for a small panel with everything you can do with it, and type to search it: open an app another way (such as Chrome’s “New Incognito Window”), pin it, give it a keyboard shortcut, show a file in its folder, copy its path, or delete a copied item.
 - **Keyboard shortcuts** — open any app or command from anywhere with keys of your own. Select it, press `Ctrl+K`, choose “Set a keyboard shortcut” and press the keys. They show next to the result, and Settings → Keys lists them all.
   - Works on Hyprland, Sway and X11, without changing your desktop's configuration files. Ntem has to be running, so turn on starting at login.
+<<<<<<< HEAD
   - If the app is open already, its keys switch to the window you used last instead of opening another. Apps that run in a terminal, and those whose desktop file does not say what their windows are called, may open again.
+=======
+>>>>>>> origin/main
   - Ntem tells you when the keys are taken already. Sway does not let apps see that.
   - Other desktops, such as GNOME and KDE, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
 
 ---
 
-## Requirements
+## Install
+
+For 64-bit Intel and AMD computers. Installed this way, Ntem is updated along with the rest of your system.
+
+**Debian 13**
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/ntem.sources https://nuel34.github.io/Ntem/trixie.sources
+sudo apt update && sudo apt install ntem
+```
+
+**Ubuntu 26.04**
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/ntem.sources https://nuel34.github.io/Ntem/resolute.sources
+sudo apt update && sudo apt install ntem
+```
+
+**Fedora 44**
+
+```bash
+sudo curl -fLo /etc/yum.repos.d/ntem.repo https://nuel34.github.io/Ntem/ntem.repo
+sudo dnf install ntem
+```
+
+**Arch** and systems based on it. The first two commands make `pacman` trust Ntem's key:
+
+```bash
+curl -fsSL https://nuel34.github.io/Ntem/ntem-signing-key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key A547B0F225475B65F00F7703CDCF5BD94F375EAB
+printf '\n[ntem]\nServer = https://nuel34.github.io/Ntem/arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu ntem
+```
+
+The packages and the lists are signed. dnf shows the key the first time: its fingerprint is `A547 B0F2 2547 5B65 F00F 7703 CDCF 5BD9 4F37 5EAB`. You can also download a package from the [releases](https://github.com/nuel34/Ntem/releases), without automatic updates. On other systems, [build it](#build).
+
+Then start Ntem and choose a shortcut. If your desktop does not let Ntem set one, [bind a key yourself](#desktop-shortcut).
+
+---
+
+## Requirements to build it
 
 - Linux (X11 or Wayland)
 - Rust 1.90+ (`rustup` recommended)
@@ -100,6 +143,8 @@ podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" debian:13 /src/packagin
 ```
 
 A tag such as `v0.2.0` makes all four on GitHub, signs them and publishes them as a release. The release notes tell how to check the signature.
+
+The release then starts `repository.yml`, which makes the site that apt, dnf and pacman install from (`packaging/repository.sh`) and publishes it with GitHub Pages. `packaging/aur` is ready for the AUR, where Ntem is not yet: `update.sh <version>`, run on Arch, points it at a release.
 
 ---
 
