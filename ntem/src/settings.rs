@@ -41,6 +41,9 @@ pub struct AppSettings {
     /// Keys that open an app or a command from anywhere.
     #[serde(default)]
     pub shortcuts: Vec<Shortcut>,
+    /// Holding Caps Lock is Ctrl, Alt, Shift and Super at once.
+    #[serde(default)]
+    pub hyper_key: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +92,7 @@ impl Default for AppSettings {
             web_shortcuts: web_search::default_shortcuts(),
             pinned_apps: Vec::new(),
             shortcuts: Vec::new(),
+            hyper_key: false,
         }
     }
 }
@@ -210,6 +214,9 @@ impl HotkeyPreference {
 
     /// For people, such as `Super + Alt + B`.
     pub fn label(&self) -> String {
+        if self.modifiers.len() == 4 {
+            return format!("Hyper + {}", self.key_name());
+        }
         let mut parts: Vec<String> = self
             .modifiers
             .iter()
