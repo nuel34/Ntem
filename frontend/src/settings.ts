@@ -30,13 +30,7 @@ export type AppSettings = {
   pinnedApps: string[];
   /** Keys that open an app or a command from anywhere. */
   shortcuts: Shortcut[];
-  /** Holding Caps Lock is Ctrl, Alt, Shift and Super at once. */
-  hyperKey: boolean;
-  /** What a quick press of the Hyper key does. */
-  hyperTap: HyperTap;
 };
-
-export type HyperTap = "capitals" | "nothing";
 
 const supportedKeys = new Set([
   "Space",
@@ -81,15 +75,14 @@ window.addEventListener("blur", () => {
 });
 
 /** The keys being pressed, or what is wrong with them; null while only holding Ctrl and such. */
-export function readHotkey(event: KeyboardEvent, hyperKey: boolean): Hotkey | string | null {
+export function readHotkey(event: KeyboardEvent): Hotkey | string | null {
   if (MODIFIER_KEYS.includes(event.key)) return null;
   if (!isSupportedHotkeyKey(event.code)) {
     return "That key can't be used. Try Space, a letter, a number or F1 to F12.";
   }
   const held = (...names: string[]) => names.some((name) => event.getModifierState(name));
   const pressed: Array<[HotkeyModifier, boolean]> = [
-    // Nothing shows that Super is among the keys of a Hyper key.
-    ["super", (hyperKey && event.ctrlKey && event.altKey && event.shiftKey) || superHeld || event.metaKey || held("Super", "Meta", "OS")],
+    ["super", superHeld || event.metaKey || held("Super", "Meta", "OS")],
     ["ctrl", event.ctrlKey],
     ["alt", event.altKey],
     ["shift", event.shiftKey],
@@ -112,6 +105,5 @@ export function formatHotkey(hotkey: Hotkey) {
     : hotkey.key.startsWith("Digit")
       ? hotkey.key.slice(5)
       : hotkey.key.replace("Arrow", "Arrow ");
-  if (modifiers.length === 4) return `Hyper + ${key}`;
   return [...modifiers, key].join(" + ");
 }

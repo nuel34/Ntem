@@ -178,8 +178,6 @@ function askOnce(command: string) {
 export const canPaste = askOnce("can_paste");
 /** Whether Ntem can set keyboard shortcuts on this desktop. */
 export const canSetShortcuts = askOnce("can_set_shortcuts");
-/** Whether Ntem can make Caps Lock a Hyper key on this desktop. */
-export const canSetHyper = askOnce("can_set_hyper");
 /** Whether Ntem knows the package manager of this system. */
 export const canManagePackages = askOnce("can_manage_packages");
 

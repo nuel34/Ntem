@@ -136,7 +136,7 @@ function ShortcutRecorder({ settings, onChange }: SettingsProps) {
       setMessage("");
       return;
     }
-    const hotkey = readHotkey(event.nativeEvent, settings.hyperKey);
+    const hotkey = readHotkey(event.nativeEvent);
     if (!hotkey) return;
     if (typeof hotkey === "string") {
       setMessage(hotkey);

@@ -18,7 +18,7 @@ arboard = { version = "3.7", default-features = false, features = ["image-data",
 
 # Both are already part of arboard, which cannot tell whether a copy is secret.
 wl-clipboard-rs = "0.9.5"
-x11rb = { version = "0.13", features = ["xfixes", "xinput", "xkb", "xtest"] }
+x11rb = { version = "0.13", features = ["xfixes", "xtest"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
