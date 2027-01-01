@@ -46,7 +46,7 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - 🔁 Reboot
   - ⏻ Shutdown
   - 🔒 Lock Screen
-- **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) via Linux evdev input events.
+- **Hotkey Trigger** — open Ntem from anywhere with a configurable shortcut (default **Super+Space**) through your desktop (GNOME 48, KDE Plasma), or by reading the keyboard where the system allows it. Elsewhere, [bind a key yourself](#desktop-shortcut).
 - **System Tray** — show Ntem, open its settings or quit from a desktop StatusNotifier/AppIndicator tray menu; closing the window only hides it, so clipboard history and the shortcut go on. To end Ntem, choose Quit in the tray menu or type `quit ntem`.
 - **Two layouts** — *Compact* is a slim bar that grows as you type (press `↓` to see recent apps); *Normal* always shows the full window. Everything is reachable from the keyboard. Restarting and shutting down ask for a second Enter.
 - **Web shortcuts** — `g cats` searches Google, `yt lofi` YouTube, and so on. Add your own in Settings.
