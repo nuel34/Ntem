@@ -23,13 +23,14 @@ pub struct ActiveWindow {
     pub pid: Option<u32>,
 }
 
-enum Desktop {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Desktop {
     Hyprland,
     Sway,
     X11,
 }
 
-fn desktop() -> Option<Desktop> {
+pub fn desktop() -> Option<Desktop> {
     let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     if is_set("HYPRLAND_INSTANCE_SIGNATURE") {
         Some(Desktop::Hyprland)
@@ -95,7 +96,7 @@ pub fn switch_to(id: &str) -> Result<(), String> {
     }
 }
 
-fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
+pub fn run(program: &str, arguments: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(arguments)
         .output()

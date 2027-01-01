@@ -2,9 +2,8 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, type HotkeyStatus } from "./api";
 import {
   formatHotkey,
-  isSupportedHotkeyKey,
+  readHotkey,
   type AppSettings,
-  type HotkeyModifier,
   type Layout,
   type ThemePreference,
 } from "./settings";
@@ -124,8 +123,6 @@ function CopyCommand({ command, onError }: { command: string; onError: (m: strin
   );
 }
 
-const MODIFIER_KEYS = ["Meta", "Super", "Control", "Alt", "Shift", "OS", "Hyper"];
-
 function ShortcutRecorder({ settings, onChange }: SettingsProps) {
   const [recording, setRecording] = useState(false);
   const [message, setMessage] = useState("");
@@ -139,25 +136,13 @@ function ShortcutRecorder({ settings, onChange }: SettingsProps) {
       setMessage("");
       return;
     }
-    if (MODIFIER_KEYS.includes(event.key)) return;
-    if (!isSupportedHotkeyKey(event.code)) {
-      setMessage("That key can't be used. Try Space, a letter, a number or F1 to F12.");
+    const hotkey = readHotkey(event.nativeEvent);
+    if (!hotkey) return;
+    if (typeof hotkey === "string") {
+      setMessage(hotkey);
       return;
     }
-    const held = (...names: string[]) =>
-      names.some((name) => event.nativeEvent.getModifierState(name));
-    const pressed: Array<[HotkeyModifier, boolean]> = [
-      ["super", event.metaKey || held("Super", "Meta", "OS")],
-      ["ctrl", event.ctrlKey],
-      ["alt", event.altKey],
-      ["shift", event.shiftKey],
-    ];
-    const modifiers = pressed.filter(([, on]) => on).map(([name]) => name);
-    if (modifiers.length === 0) {
-      setMessage("Hold Super, Ctrl, Alt or Shift as well.");
-      return;
-    }
-    void onChange({ hotkey: { modifiers, key: event.code } });
+    void onChange({ hotkey });
     setRecording(false);
     setMessage("");
   }

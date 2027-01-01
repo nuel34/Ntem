@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type Palette } from "./api";
+import { api, type Palette, type ResultItem } from "./api";
 import {
   AutostartSetting,
   ClipboardSwitch,
@@ -13,7 +13,7 @@ import {
 } from "./controls";
 import Launcher from "./Launcher";
 import Settings from "./Settings";
-import type { AppSettings } from "./settings";
+import type { AppSettings, Shortcut } from "./settings";
 
 function Welcome(props: SettingsProps & { error: string; onDone: () => void }) {
   return (
@@ -52,6 +52,11 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
   const [newerVersion, setNewerVersion] = useState<string | null>(null);
+<<<<<<< HEAD
+  /** What a keyboard shortcut has just asked for. */
+  const [asked, setAsked] = useState<ResultItem | null>(null);
+=======
+>>>>>>> origin/main
   const [inSettings, setInSettings] = useState(false);
   const [error, setError] = useState("");
 
@@ -103,6 +108,13 @@ export default function App() {
     const stop = listen("ntem://settings", openSettings);
     return () => void stop.then((unlisten) => unlisten());
   }, [openSettings]);
+  useEffect(() => {
+    const stop = listen<ResultItem>("ntem://open", ({ payload }) => {
+      setInSettings(false);
+      setAsked(payload);
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
   const closeSettings = useCallback(() => setInSettings(false), []);
 
   async function change(changes: Partial<AppSettings>) {
@@ -118,6 +130,14 @@ export default function App() {
       setError(`Could not save that change. ${String(reason)}`);
       return false;
     }
+  }
+
+  /** Fails when the desktop or another shortcut has the keys already. */
+  async function changeShortcuts(shortcuts: Shortcut[]) {
+    if (!settings) return;
+    const next = { ...settings, shortcuts };
+    await api.saveSettings(next);
+    setSettings(next);
   }
 
   const theme = settings?.theme ?? "system";
@@ -160,8 +180,16 @@ export default function App() {
         />
       ) : (
         <Launcher
+<<<<<<< HEAD
+          asked={asked}
+          newerVersion={newerVersion}
+          onAsked={() => setAsked(null)}
+          onChange={change}
+          onShortcuts={changeShortcuts}
+=======
           newerVersion={newerVersion}
           onChange={change}
+>>>>>>> origin/main
           onOpenSettings={openSettings}
           settings={settings}
         />

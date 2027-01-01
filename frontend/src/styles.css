@@ -40,6 +40,7 @@ main {
   --raised: color-mix(in srgb, var(--fg) 7%, var(--bg));
   --selected: color-mix(in srgb, var(--fg) 11%, var(--bg));
   --danger: color-mix(in srgb, #ef4444 72%, var(--fg));
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -325,6 +326,104 @@ main:has(.collapsed) {
   color: var(--muted);
   text-align: center;
 }
+/* The actions of a result, in a small panel over the list. */
+.panel-outside {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.panel {
+  position: absolute;
+  right: 9px;
+  bottom: 48px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-height: calc(100% - 72px);
+  background: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--fg) 20%, var(--bg));
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 45%);
+}
+.panel .group {
+  flex: none;
+  padding: 10px 16px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-list {
+  min-height: 0;
+  padding: 2px 6px 6px;
+  overflow-y: auto;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+  scroll-padding: 6px;
+}
+.action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px 0 10px;
+  border-radius: 8px;
+}
+.action .icon {
+  color: var(--muted);
+}
+.action[aria-selected="true"] {
+  background: var(--selected);
+}
+.action[aria-selected="true"] .icon {
+  color: var(--accent);
+}
+.action.starts {
+  margin-top: 11px;
+}
+.action.starts::before {
+  position: absolute;
+  top: -6px;
+  right: 4px;
+  left: 4px;
+  content: "";
+  border-top: 1px solid var(--line);
+}
+.action-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.action-question {
+  flex: 1;
+  padding: 6px 0;
+  color: var(--danger);
+}
+.panel > input {
+  flex: none;
+  height: 40px;
+  padding: 0 16px;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  outline: 0;
+}
+.panel-keys {
+  padding: 18px 20px 20px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.panel-keys p {
+  margin-bottom: 6px;
+  color: var(--fg);
+  font-size: 16px;
+}
+.panel-keys .error {
+  color: var(--danger);
+}
 .bar {
   display: flex;
   flex: none;
@@ -594,6 +693,10 @@ button.hint:hover {
   align-items: center;
   justify-content: space-between;
   height: 32px;
+}
+.keys-help {
+  padding: 6px 0 14px;
+  color: var(--muted);
 }
 .keys code {
   color: var(--muted);

@@ -5,13 +5,14 @@ export type HotkeyModifier = "super" | "ctrl" | "alt" | "shift";
 export type ClipboardRetentionDays = 1 | 7 | 30 | null;
 export type ClipboardMaxItems = 100 | 500 | 1000 | null;
 
+export type Hotkey = { modifiers: HotkeyModifier[]; key: string };
+/** `item` is the ID of an app or a command. */
+export type Shortcut = { keys: Hotkey; item: string; name: string };
+
 export type AppSettings = {
   version: number;
   onboardingComplete: boolean;
-  hotkey: {
-    modifiers: HotkeyModifier[];
-    key: string;
-  };
+  hotkey: Hotkey;
   theme: ThemePreference;
   clipboardHistory: {
     captureEnabled: boolean;
@@ -27,6 +28,8 @@ export type AppSettings = {
   webShortcuts: WebShortcut[];
   /** The commands of apps that always come first, in order. */
   pinnedApps: string[];
+  /** Keys that open an app or a command from anywhere. */
+  shortcuts: Shortcut[];
 };
 
 const supportedKeys = new Set([
@@ -51,7 +54,45 @@ export function isSupportedHotkeyKey(key: string) {
   return supportedKeys.has(key);
 }
 
-export function formatHotkey(hotkey: AppSettings["hotkey"]) {
+const MODIFIER_KEYS = ["Meta", "Super", "Control", "Alt", "Shift", "OS", "Hyper"];
+
+// On Linux, WebKit does not always tell whether Super is held, so that is kept here.
+const SUPER_KEYS = ["Meta", "Super", "OS"];
+let superHeld = false;
+for (const type of ["keydown", "keyup"] as const) {
+  window.addEventListener(
+    type,
+    ({ key, code }) => {
+      if (SUPER_KEYS.includes(key) || /^(Meta|OS)(Left|Right)$/.test(code)) {
+        superHeld = type === "keydown";
+      }
+    },
+    true,
+  );
+}
+window.addEventListener("blur", () => {
+  superHeld = false;
+});
+
+/** The keys being pressed, or what is wrong with them; null while only holding Ctrl and such. */
+export function readHotkey(event: KeyboardEvent): Hotkey | string | null {
+  if (MODIFIER_KEYS.includes(event.key)) return null;
+  if (!isSupportedHotkeyKey(event.code)) {
+    return "That key can't be used. Try Space, a letter, a number or F1 to F12.";
+  }
+  const held = (...names: string[]) => names.some((name) => event.getModifierState(name));
+  const pressed: Array<[HotkeyModifier, boolean]> = [
+    ["super", superHeld || event.metaKey || held("Super", "Meta", "OS")],
+    ["ctrl", event.ctrlKey],
+    ["alt", event.altKey],
+    ["shift", event.shiftKey],
+  ];
+  const modifiers = pressed.filter(([, on]) => on).map(([name]) => name);
+  if (modifiers.length === 0) return "Hold Super, Ctrl, Alt or Shift as well.";
+  return { modifiers, key: event.code };
+}
+
+export function formatHotkey(hotkey: Hotkey) {
   const modifierNames: Record<HotkeyModifier, string> = {
     super: "Super",
     ctrl: "Ctrl",

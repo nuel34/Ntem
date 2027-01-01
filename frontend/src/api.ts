@@ -99,6 +99,11 @@ export const api = {
   /** The version that is out, if it is newer than this one. */
   newerVersion: () => invoke<string | null>("newer_version"),
   openDownloadPage: () => invoke("open_download_page"),
+<<<<<<< HEAD
+  /** What to run for an item in the keyboard settings of a desktop. */
+  shortcutCommand: (item: string) => invoke<string>("shortcut_command", { item }),
+=======
+>>>>>>> origin/main
   copy: (text: string) => invoke("copy_to_clipboard", { text }),
   snippets: () => invoke<Snippet[]>("list_snippets"),
   saveSnippet: (snippet: {
@@ -173,6 +178,8 @@ function askOnce(command: string) {
 
 /** Whether Ntem can paste on this desktop. */
 export const canPaste = askOnce("can_paste");
+/** Whether Ntem can set keyboard shortcuts on this desktop. */
+export const canSetShortcuts = askOnce("can_set_shortcuts");
 /** Whether Ntem knows the package manager of this system. */
 export const canManagePackages = askOnce("can_manage_packages");
 
