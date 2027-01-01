@@ -157,6 +157,7 @@ export default function ScriptScreen(props: {
   const [turn, setTurn] = useState(0);
   const [output, setOutput] = useState<ScriptOutput | null>(null);
   const [message, setMessage] = useState("");
+  const [stopped, setStopped] = useState(false);
   const textRef = useRef<HTMLPreElement>(null);
   const running = values !== null && (output?.running ?? true);
   const latest = useRef(running);
@@ -168,6 +169,7 @@ export default function ScriptScreen(props: {
     let ended = false;
     setOutput(null);
     setMessage("");
+    setStopped(false);
     textRef.current?.focus();
     const stop = listen<ScriptOutput>("ntem://script", ({ payload }) => {
       if (payload.run !== run || ended) return;
@@ -210,7 +212,10 @@ export default function ScriptScreen(props: {
   const plain = () => readColours(overwritten(output?.text ?? "")).map(({ text }) => text).join("").trim();
   const copy = () =>
     void api.copy(plain()).then(props.onLeave, (reason: unknown) => setMessage(String(reason)));
-  const stop = () => void api.stopScript(runs);
+  const stop = () => {
+    setStopped(true);
+    void api.stopScript(runs);
+  };
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.nativeEvent.isComposing) return;
@@ -233,7 +238,9 @@ export default function ScriptScreen(props: {
     }
   }
 
-  const status = message || (running ? "Running…" : output?.failed ? "It stopped with an error" : "");
+  const failed = !running && !stopped && output?.failed;
+  const status =
+    message || (running ? "Running…" : stopped ? "Stopped" : failed ? "It stopped with an error" : "");
   return (
     <div className="script-screen" onKeyDown={onKeyDown}>
       <header className="search">
@@ -256,7 +263,7 @@ export default function ScriptScreen(props: {
         />
       )}
       <footer className="bar">
-        <span className={output?.failed ? "bar-message error" : "bar-message"} role="status">
+        <span className={failed ? "bar-message error" : "bar-message"} role="status">
           {status}
         </span>
         {!values ? (
