@@ -7,9 +7,11 @@ if [ -z "${NTEM_PORTAL_TEST:-}" ]; then
     folder=$(mktemp -d)
     mkdir -p "$folder"/{portals,config/xdg-desktop-portal,data}
     mkdir -m700 "$folder/run"
-    printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.test\nInterfaces=org.freedesktop.impl.portal.GlobalShortcuts\n' \
+    printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.test\nInterfaces=org.freedesktop.impl.portal.GlobalShortcuts\nUseIn=test\n' \
         > "$folder/portals/test.portal"
     printf '[preferred]\ndefault=test\n' > "$folder/config/xdg-desktop-portal/portals.conf"
+    # Some versions look for it here instead.
+    cp "$folder/config/xdg-desktop-portal/portals.conf" "$folder/portals"
     # Set before the bus starts, since it starts the portal.
     NTEM_PORTAL_TEST=1 XDG_DESKTOP_PORTAL_DIR="$folder/portals" XDG_CONFIG_HOME="$folder/config" \
         XDG_DATA_HOME="$folder/data" XDG_RUNTIME_DIR="$folder/run" XDG_CURRENT_DESKTOP=test \

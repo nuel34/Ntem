@@ -9,7 +9,6 @@ use gio::{
         variant::{ObjectPath, ToVariant, Variant},
         MainContext, VariantDict,
     },
-    prelude::*,
     BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
 };
 use std::{
