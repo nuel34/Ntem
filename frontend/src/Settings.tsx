@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, canPaste, canSetShortcuts, type Extensions, type Snippet } from "./api";
+import {
+  api,
+  canPaste,
+  canSetShortcuts,
+  type Extensions,
+  type ListedExtension,
+  type Snippet,
+} from "./api";
 import {
   AutostartSetting,
   Choice,
@@ -399,23 +406,54 @@ function WebPage({ settings, onChange }: SettingsProps) {
 
 function ExtensionsPage({ onError }: { onError: (message: string) => void }) {
   const [loaded, setLoaded] = useState<Extensions | null>(null);
+  const [list, setList] = useState<ListedExtension[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const shown = useRef(true);
+
+  const load = () =>
+    api.extensions().then(
+      (next) => {
+        if (shown.current) setLoaded(next);
+      },
+      (reason: unknown) => onError(String(reason)),
+    );
+  const loadList = () => {
+    setListError(null);
+    void api.extensionList().then(
+      (next) => {
+        if (shown.current) setList(next);
+      },
+      (reason: unknown) => {
+        if (shown.current) setListError(String(reason));
+      },
+    );
+  };
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      void api.extensions().then(
-        (next) => {
-          if (!cancelled) setLoaded(next);
-        },
-        (reason: unknown) => onError(String(reason)),
-      );
-    load();
+    shown.current = true;
+    void load();
+    loadList();
     // New folders are picked up when the window gets the focus back.
-    const timer = window.setInterval(load, 1500);
+    const timer = window.setInterval(() => void load(), 1500);
     return () => {
-      cancelled = true;
+      shown.current = false;
       window.clearInterval(timer);
     };
   }, []);
+
+  const change = async (id: string, action: (id: string) => Promise<unknown>) => {
+    setBusy(id);
+    try {
+      await action(id);
+      await load();
+    } catch (reason) {
+      onError(String(reason));
+    } finally {
+      if (shown.current) setBusy(null);
+    }
+  };
+  const installed = new Set(loaded?.extensions.map((extension) => extension.id));
+  const others = loaded && list?.filter((extension) => !installed.has(extension.id));
 
   return (
     <>
@@ -423,21 +461,98 @@ function ExtensionsPage({ onError }: { onError: (message: string) => void }) {
         Small programs that add their own results. They have the same access as any app you run,
         so only add ones you trust.
       </p>
-      {loaded?.extensions.map((extension) => (
-        <div className="row" key={extension.id}>
-          <div>
-            <h3>
-              {extension.name} <code>{extension.keyword}</code>
-            </h3>
-            {extension.description && <p>{extension.description}</p>}
+      {loaded?.extensions.map((extension) => {
+        const version = extension.listed_version;
+        const newer =
+          version !== null &&
+          list?.find((listed) => listed.id === extension.id && listed.version > version);
+        return (
+          <div className="row" key={extension.id}>
+            <div>
+              <h3>
+                {extension.name} <code>{extension.keyword}</code>
+              </h3>
+              {extension.description && <p>{extension.description}</p>}
+            </div>
+            {version !== null && (
+              <div className="row-control">
+                {newer && (
+                  <button
+                    className="button primary"
+                    disabled={busy !== null}
+                    onClick={() => void change(extension.id, api.installExtension)}
+                    type="button"
+                  >
+                    {busy === extension.id ? "Updating…" : "Update"}
+                  </button>
+                )}
+                <ConfirmButton
+                  disabled={busy !== null}
+                  onConfirm={() => void change(extension.id, api.removeExtension)}
+                  question="Remove it?"
+                >
+                  Remove
+                </ConfirmButton>
+              </div>
+            )}
           </div>
-        </div>
-      ))}
+        );
+      })}
       {loaded?.problems.map(([id, reason]) => (
         <div className="row" key={id}>
           <div>
             <h3>{id}</h3>
             <p className="error">{reason}</p>
+          </div>
+        </div>
+      ))}
+      <h2>Add more</h2>
+      {listError && (
+        <div className="row">
+          <div>
+            <p className="error">{listError}</p>
+          </div>
+          <button className="button" onClick={loadList} type="button">
+            Try again
+          </button>
+        </div>
+      )}
+      {!list && !listError && <p className="intro">Getting the list…</p>}
+      {others?.length === 0 && <p className="intro">You have every extension in the list.</p>}
+      {others?.map((extension) => (
+        <div className="row" key={extension.id}>
+          <div>
+            <h3>
+              {extension.name} <code>{extension.keyword}</code>
+            </h3>
+            <p>{extension.description}</p>
+            <p>
+              By {extension.author}. Runs <code>{extension.command.join(" ")}</code>
+            </p>
+            {extension.missing.length > 0 && (
+              <p className="error">Needs {extension.missing.join(", ")}, which you don't have</p>
+            )}
+          </div>
+          <div className="row-control">
+            <button
+              className="button"
+              onClick={() =>
+                api
+                  .openExtensionCode(extension.id)
+                  .catch((reason: unknown) => onError(String(reason)))
+              }
+              type="button"
+            >
+              See code
+            </button>
+            <button
+              className="button"
+              disabled={busy !== null}
+              onClick={() => void change(extension.id, api.installExtension)}
+              type="button"
+            >
+              {busy === extension.id ? "Installing…" : "Install"}
+            </button>
           </div>
         </div>
       ))}

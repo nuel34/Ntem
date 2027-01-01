@@ -1,0 +1,14 @@
+{
+  "name": "Processes",
+  "keyword": "stop",
+  "description": "Stop a program that is frozen or uses too much",
+  "author": "nuel34",
+  "version": 1,
+  "needs": [
+    "python3"
+  ],
+  "command": [
+    "python3",
+    "processes.py"
+  ]
+}

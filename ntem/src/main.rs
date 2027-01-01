@@ -24,7 +24,7 @@ use settings::{AppSettings, SettingsStore};
 use std::{
     borrow::Cow,
     hash::{Hash, Hasher},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command as ProcessCommand, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -40,6 +40,7 @@ use ntem_core::{
     calculator, command_palette,
     command_palette::builtin_commands,
     currencies, desktop_exec, exchange_rates,
+    extension_list::{self, ListedExtension},
     extensions::{self, ExtensionAction},
     file_search::{self, index_files, ContentMatches, FileEntry},
     new_version,
@@ -72,6 +73,9 @@ struct LauncherIndex {
     /// Goes up with every file search, so that older ones stop reading.
     file_searches: AtomicUsize,
     extensions: RwLock<extensions::Loaded>,
+    /// The list as it was last shown, so that what was shown is what gets installed.
+    /// Kept locked while installing, so that two at once can't get in each other's way.
+    extension_list: Mutex<Vec<ListedExtension>>,
     latest_query: Mutex<String>,
     /// Read when it is first needed.
     packages: Mutex<Option<Arc<Catalogue>>>,
@@ -98,13 +102,7 @@ fn refresh_index(app: &tauri::AppHandle) {
             Err(_) => tracing::error!("Application index lock was poisoned"),
         }
         if let Ok(folder) = extensions_folder(&app) {
-            let loaded = extensions::load(&folder);
-            for (id, reason) in &loaded.problems {
-                tracing::warn!(id, reason, "Extension not loaded");
-            }
-            if let Ok(mut current) = index.extensions.write() {
-                *current = loaded;
-            }
+            read_extensions(&index, &folder);
         }
         let search_files = app
             .state::<SettingsStore>()
@@ -113,6 +111,16 @@ fn refresh_index(app: &tauri::AppHandle) {
         refresh_files(&index, search_files);
         index.refreshing.store(false, Ordering::Release);
     });
+}
+
+fn read_extensions(index: &LauncherIndex, folder: &Path) {
+    let loaded = extensions::load(folder);
+    for (id, reason) in &loaded.problems {
+        tracing::warn!(id, reason, "Extension not loaded");
+    }
+    if let Ok(mut current) = index.extensions.write() {
+        *current = loaded;
+    }
 }
 
 fn refresh_files(index: &LauncherIndex, enabled: bool) {
@@ -161,6 +169,59 @@ fn open_extensions_folder(app: tauri::AppHandle) -> Result<(), String> {
     std::fs::create_dir_all(&folder)
         .map_err(|error| format!("Could not create {}: {error}", folder.display()))?;
     open_with_desktop(folder)
+}
+
+/// Asks for the list of extensions that can be installed.
+#[tauri::command(async)]
+fn fetch_extension_list(index: State<'_, LauncherIndex>) -> Result<Vec<ListedExtension>, String> {
+    let list = extension_list::fetch()?;
+    *lock_extension_list(&index)? = list.clone();
+    Ok(list)
+}
+
+fn lock_extension_list(
+    index: &LauncherIndex,
+) -> Result<std::sync::MutexGuard<'_, Vec<ListedExtension>>, String> {
+    index
+        .extension_list
+        .lock()
+        .map_err(|_| "Extension list lock was poisoned".to_string())
+}
+
+/// Installs or updates an extension from the list that was last shown.
+#[tauri::command(async)]
+fn install_extension(
+    id: String,
+    app: tauri::AppHandle,
+    index: State<'_, LauncherIndex>,
+) -> Result<(), String> {
+    let folder = extensions_folder(&app)?;
+    let list = lock_extension_list(&index)?;
+    let extension = list
+        .iter()
+        .find(|extension| extension.id == id)
+        .ok_or("That extension is no longer in the list")?;
+    extension_list::install(&folder, extension)?;
+    read_extensions(&index, &folder);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn remove_extension(
+    id: String,
+    app: tauri::AppHandle,
+    index: State<'_, LauncherIndex>,
+) -> Result<(), String> {
+    let folder = extensions_folder(&app)?;
+    let _list = lock_extension_list(&index)?;
+    extension_list::remove(&folder, &id)?;
+    read_extensions(&index, &folder);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn open_extension_code(id: String) -> Result<(), String> {
+    open_with_desktop(extension_list::code_page(&id)?)
 }
 
 /// The version that is out, if it is newer than this one.
@@ -1433,6 +1494,7 @@ fn main() {
             files_read_at: Mutex::default(),
             file_searches: AtomicUsize::new(0),
             extensions: RwLock::default(),
+            extension_list: Mutex::default(),
             latest_query: Mutex::default(),
             packages: Mutex::default(),
             updates: Mutex::default(),
@@ -1550,6 +1612,10 @@ fn main() {
             desktop::set_autostart,
             list_extensions,
             open_extensions_folder,
+            fetch_extension_list,
+            install_extension,
+            remove_extension,
+            open_extension_code,
             newer_version,
             open_download_page,
             list_snippets,
