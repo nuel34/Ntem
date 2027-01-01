@@ -1,6 +1,7 @@
-//! Lists the open windows and switches to one. Hyprland, Sway and X11 allow
-//! this; other Wayland desktops, such as GNOME, keep it to themselves.
+//! Lists the open windows and switches to one. Hyprland, Sway, KDE Plasma and
+//! X11 allow this; other desktops, such as GNOME, keep it to themselves.
 
+use crate::kde;
 use ntem_core::{desktop_exec, ResultKind};
 use serde_json::Value;
 use std::{error::Error, process::Command};
@@ -28,6 +29,7 @@ pub struct ActiveWindow {
 pub enum Desktop {
     Hyprland,
     Sway,
+    Kde,
     X11,
 }
 
@@ -37,11 +39,20 @@ pub fn desktop() -> Option<Desktop> {
         Some(Desktop::Hyprland)
     } else if is_set("SWAYSOCK") {
         Some(Desktop::Sway)
+    } else if is_set("WAYLAND_DISPLAY") && is_kde() {
+        Some(Desktop::Kde)
     } else if is_set("DISPLAY") && !is_set("WAYLAND_DISPLAY") {
         Some(Desktop::X11)
     } else {
         None
     }
+}
+
+/// Plasma 5 is left out, as its windows go by other names.
+fn is_kde() -> bool {
+    let value = |name| std::env::var(name).unwrap_or_default();
+    value("XDG_CURRENT_DESKTOP").split(':').any(|name| name == "KDE")
+        && value("KDE_SESSION_VERSION") != "5"
 }
 
 pub fn can_list() -> bool {
@@ -52,6 +63,7 @@ pub fn active() -> Option<ActiveWindow> {
     match desktop()? {
         Desktop::Hyprland => active_on_hyprland(&run("hyprctl", &["activewindow", "-j"]).ok()?),
         Desktop::Sway => active_on_sway(&run("swaymsg", &["-r", "-t", "get_tree"]).ok()?),
+        Desktop::Kde => kde::active(),
         Desktop::X11 => active_on_x11().ok().flatten(),
     }
 }
@@ -61,6 +73,7 @@ pub fn list() -> Result<Vec<Window>, String> {
     let mut windows = match desktop() {
         Some(Desktop::Hyprland) => from_hyprland(&run("hyprctl", &["clients", "-j"])?),
         Some(Desktop::Sway) => from_sway(&run("swaymsg", &["-r", "-t", "get_tree"])?),
+        Some(Desktop::Kde) => kde::windows()?,
         Some(Desktop::X11) => {
             from_x11().map_err(|error| format!("Could not list the windows: {error}"))?
         }
@@ -90,6 +103,9 @@ pub fn of_app(windows: Vec<Window>, app: &ResultKind) -> Option<Window> {
 }
 
 pub fn switch_to(id: &str) -> Result<(), String> {
+    if desktop() == Some(Desktop::Kde) {
+        return kde::switch_to(id);
+    }
     let digits = id.strip_prefix("0x").unwrap_or(id);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("That is not a window".to_string());
@@ -112,7 +128,9 @@ pub fn switch_to(id: &str) -> Result<(), String> {
         Some(Desktop::Sway) => run("swaymsg", &[&format!("[con_id={id}] focus")]).map(|_| ()),
         Some(Desktop::X11) => activate_on_x11(digits)
             .map_err(|error| format!("Could not switch windows: {error}")),
-        None => Err("This desktop does not let apps switch windows".to_string()),
+        Some(Desktop::Kde) | None => {
+            Err("This desktop does not let apps switch windows".to_string())
+        }
     }
 }
 

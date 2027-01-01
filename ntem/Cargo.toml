@@ -24,6 +24,7 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # Presses the keys that paste.
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 # Already part of Tauri. Hands Wi-Fi passwords to NetworkManager.
 gio = "0.18"

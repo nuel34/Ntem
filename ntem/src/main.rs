@@ -6,6 +6,8 @@ mod clipboard_history;
 mod desktop;
 mod instance;
 mod job_root;
+mod kde;
+mod keymap;
 mod launch;
 mod media;
 mod package_job;

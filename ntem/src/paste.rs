@@ -1,7 +1,11 @@
 //! Pastes what was just copied into the window that was in use, by pressing
 //! the keys for it. Works where `windows` can tell which window that is.
 
-use crate::windows::{self, ActiveWindow};
+use crate::{
+    kde,
+    keymap::Keymap,
+    windows::{self, ActiveWindow, Desktop},
+};
 use std::{
     error::Error,
     fs::File,
@@ -19,6 +23,7 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
     zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
 };
+use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 use x11rb::{
     connection::Connection as _,
     protocol::{
@@ -59,7 +64,10 @@ const TERMINALS: [&str; 19] = [
 ];
 
 pub fn is_possible() -> bool {
-    windows::can_list()
+    match windows::desktop() {
+        Some(Desktop::Kde) => kde_allows_it(),
+        desktop => desktop.is_some(),
+    }
 }
 
 /// Call this once Ntem's own window is hidden.
@@ -76,8 +84,11 @@ pub fn into_active_window() -> std::result::Result<(), String> {
     };
     sleep(SETTLE);
     let shift = is_terminal(&window);
-    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
-    let pressed = if is_wayland { on_wayland(shift) } else { on_x11(shift) };
+    let pressed = match windows::desktop() {
+        Some(Desktop::Kde) => on_kde(shift),
+        Some(Desktop::X11) => on_x11(shift),
+        _ => on_wayland(shift),
+    };
     pressed.map_err(|error| format!("Could not press the keys: {error}"))
 }
 
@@ -147,6 +158,52 @@ fn on_wayland(shift: bool) -> Result<()> {
     Ok(())
 }
 
+/// KDE lets a program press keys if its desktop file asks for that, and only the
+/// program that the file starts. So it works once Ntem is installed.
+fn kde_allows_it() -> bool {
+    let all = Connection::connect_to_env()
+        .ok()
+        .and_then(|connection| registry_queue_init::<NoEvents>(&connection).ok());
+    all.is_some_and(|(globals, _)| {
+        let name = OrgKdeKwinFakeInput::interface().name;
+        globals.contents().with_list(|list| list.iter().any(|one| one.interface == name))
+    })
+}
+
+/// KDE has no keyboard of its own for an app, so this presses the keys of the
+/// person's keyboard, wherever they are on it.
+fn on_kde(shift: bool) -> Result<()> {
+    press_on_kde(|keymap, layout| {
+        let mut keys = vec![keymap.key_of("Control_L", layout, CTRL.0)];
+        if shift {
+            keys.push(keymap.key_of("Shift_L", layout, SHIFT.0));
+        }
+        keys.push(keymap.key_of("v", layout, V));
+        keys
+    })
+}
+
+/// Presses the keys that `choose` finds on the keyboard, all at once.
+pub(crate) fn press_on_kde(choose: impl FnOnce(&Keymap, usize) -> Vec<u32>) -> Result<()> {
+    let connection = Connection::connect_to_env()?;
+    let (globals, mut queue) = registry_queue_init::<NoEvents>(&connection)?;
+    let input: OrgKdeKwinFakeInput = globals.bind(&queue.handle(), 4..=5, ())?;
+    input.authenticate("Ntem".into(), "Paste into the window in use".into());
+    queue.roundtrip(&mut NoEvents)?;
+
+    let keys = choose(&Keymap::read(), kde::layout());
+    for key in &keys {
+        input.keyboard_key(*key, 1);
+    }
+    queue.roundtrip(&mut NoEvents)?;
+    sleep(KEY_TIME);
+    for key in keys.iter().rev() {
+        input.keyboard_key(*key, 0);
+    }
+    queue.roundtrip(&mut NoEvents)?;
+    Ok(())
+}
+
 /// The desktop reads the layout from a file, which is gone once both close it.
 fn keymap_file() -> Result<File> {
     let folder = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
@@ -179,6 +236,7 @@ ignore_events!(
     WlSeat => (),
     ZwpVirtualKeyboardManagerV1 => (),
     ZwpVirtualKeyboardV1 => (),
+    OrgKdeKwinFakeInput => (),
 );
 
 /// The key for `symbol`: one that gives it by itself, or in a second layout, as
