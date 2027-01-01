@@ -21,6 +21,8 @@ export type AppSettings = {
   searchFiles: boolean;
   /** Paste copied items, emoji and snippets at once, not only copy them. */
   pasteDirectly: boolean;
+  /** Ask GitHub once a day whether a newer Ntem is out. */
+  tellNewVersions: boolean;
   layout: Layout;
   webShortcuts: WebShortcut[];
   /** The commands of apps that always come first, in order. */

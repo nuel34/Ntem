@@ -11,6 +11,7 @@ pub mod exchange_rates;
 pub mod units;
 pub mod extensions;
 pub mod file_search;
+pub mod new_version;
 pub mod packages;
 pub mod rank;
 pub mod snippets;

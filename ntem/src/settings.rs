@@ -28,6 +28,9 @@ pub struct AppSettings {
     /// Paste copied items, emoji and snippets at once, not only copy them.
     #[serde(default = "default_paste_directly")]
     pub paste_directly: bool,
+    /// Ask GitHub once a day whether a newer Ntem is out.
+    #[serde(default = "default_tell_new_versions")]
+    pub tell_new_versions: bool,
     #[serde(default)]
     pub layout: Layout,
     #[serde(default = "web_search::default_shortcuts")]
@@ -51,6 +54,10 @@ fn default_paste_directly() -> bool {
     true
 }
 
+fn default_tell_new_versions() -> bool {
+    true
+}
+
 fn default_search_files() -> bool {
     true
 }
@@ -65,6 +72,7 @@ impl Default for AppSettings {
             clipboard_history: ClipboardHistorySettings::default(),
             search_files: default_search_files(),
             paste_directly: default_paste_directly(),
+            tell_new_versions: default_tell_new_versions(),
             layout: Layout::default(),
             web_shortcuts: web_search::default_shortcuts(),
             pinned_apps: Vec::new(),
