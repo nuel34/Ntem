@@ -1008,12 +1008,8 @@ fn shortcut_command(item: &str) -> String {
     shortcuts::command(item)
 }
 
-<<<<<<< HEAD
 /// Opens an app or a command for its shortcut, or for `ntem --open`. An app
 /// that is open already comes to the front instead.
-=======
-/// Opens an app or a command for its shortcut, or for `ntem --open`.
->>>>>>> origin/main
 fn open_by_id(app: &tauri::AppHandle, id: &str) {
     let index = app.state::<LauncherIndex>();
     let is_it = |item: &&ResultItem| match &item.kind {
@@ -1042,12 +1038,9 @@ fn open_by_id(app: &tauri::AppHandle, id: &str) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-<<<<<<< HEAD
         if switch_to_app(&app, &item.kind).await {
             return;
         }
-=======
->>>>>>> origin/main
         let title = item.title.clone();
         let result = launch_result(app.clone(), item, None, None, app.state(), app.state(), app.state()).await;
         if let Err(error) = result {
@@ -1056,7 +1049,6 @@ fn open_by_id(app: &tauri::AppHandle, id: &str) {
     });
 }
 
-<<<<<<< HEAD
 /// Whether the app had a window to switch to. Some desktops do not tell, and
 /// then it is opened as usual.
 async fn switch_to_app(app: &tauri::AppHandle, kind: &ResultKind) -> bool {
@@ -1084,8 +1076,6 @@ async fn switch_to_window(app: &tauri::AppHandle, id: &str) -> Result<(), String
     windows::switch_to(id)
 }
 
-=======
->>>>>>> origin/main
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
     app.exit(0);
