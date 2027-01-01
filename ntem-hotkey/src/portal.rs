@@ -1,12 +1,23 @@
-//! XDG Desktop Portal GlobalShortcuts integration via `gdbus`.
+//! Asks the desktop for the launcher's shortcut, through the GlobalShortcuts
+//! portal. GNOME 48 and KDE Plasma have it. It needs no access to `/dev/input`.
 //!
-//! Uses `org.freedesktop.portal.GlobalShortcuts` when available on the user's
-//! D-Bus session so global hotkeys work on Wayland/desktop environments without
-//! requiring direct `/dev/input` read permissions.
+//! The desktop ends a session as soon as the connection that made it closes, so
+//! one connection stays open for as long as the shortcut is in use.
 
-use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, RwLock};
+use gio::{
+    glib::{
+        variant::{ObjectPath, ToVariant, Variant},
+        MainContext, VariantDict,
+    },
+    prelude::*,
+    BusType, Cancellable, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, OnceLock, RwLock},
+};
 use tokio::sync::mpsc;
 
 use crate::{HotkeyBinding, HotkeyEvent};
@@ -14,7 +25,19 @@ use crate::{HotkeyBinding, HotkeyEvent};
 const PORTAL_DEST: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
-const SHORTCUT_ID: &str = "ntem-launch";
+/// The name of Ntem's desktop file, by which the desktop knows it.
+const APP_ID: &str = "ntem";
+const TIMEOUT: i32 = 5000;
+
+/// Where the listener waits, once it does.
+static WAITING: OnceLock<MainContext> = OnceLock::new();
+
+/// Call this when the binding has changed.
+pub fn wake() {
+    if let Some(context) = WAITING.get() {
+        context.wakeup();
+    }
+}
 
 /// Formats a `HotkeyBinding` into an XDG GlobalShortcuts `preferred_trigger` string
 /// (e.g. `LOGO+space`, `CTRL+ALT+a`).
@@ -104,182 +127,218 @@ fn evdev_code_to_xkb_name(code: u16) -> Option<&'static str> {
     }
 }
 
-/// Checks whether `org.freedesktop.portal.GlobalShortcuts` is available on the session D-Bus.
-pub fn is_portal_available() -> bool {
-    let Ok(output) = Command::new("gdbus")
-        .args([
-            "call",
-            "--session",
-            "--dest",
-            PORTAL_DEST,
-            "--object-path",
-            PORTAL_PATH,
-            "--method",
-            "org.freedesktop.DBus.Properties.Get",
-            PORTAL_IFACE,
-            "version",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return false;
-    };
-
-    output.status.success()
+/// The desktop keeps the keys it once gave to an ID, whatever is asked later. So
+/// other keys need another ID.
+fn shortcut_id(trigger: &str) -> String {
+    format!("launch-{}", trigger.replace('+', "-"))
 }
 
-/// Attempts to create a portal session, bind the configured shortcut, and stream
-/// `Activated` signals onto `tx`. Returns `Ok(())` if the monitor exits cleanly, or
-/// `Err` if the portal could not be initialized.
+/// Presses of the shortcut go to `tx`. `ready` is called each time the desktop
+/// has agreed to one. Only returns when there is no way to go on.
 pub fn run_portal_listener(
-    tx: mpsc::Sender<HotkeyEvent>,
-    binding: Arc<RwLock<HotkeyBinding>>,
+    tx: &mpsc::Sender<HotkeyEvent>,
+    binding: &Arc<RwLock<HotkeyBinding>>,
+    ready: &dyn Fn(),
 ) -> Result<(), String> {
-    if !is_portal_available() {
-        return Err("XDG GlobalShortcuts portal is unavailable".to_string());
-    }
-
-    let pid = std::process::id();
-    let session_token = format!("ntem_session_{pid}");
-    let request_token = format!("ntem_req_{pid}");
-
-    let create_output = Command::new("gdbus")
-        .args([
-            "call",
-            "--session",
-            "--dest",
-            PORTAL_DEST,
-            "--object-path",
-            PORTAL_PATH,
-            "--method",
-            &format!("{PORTAL_IFACE}.CreateSession"),
-            &format!(
-                "{{'handle_token': <'{request_token}'>, 'session_handle_token': <'{session_token}'>}}"
-            ),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|err| format!("Failed to invoke gdbus CreateSession: {err}"))?;
-
-    if !create_output.status.success() {
-        let stderr = String::from_utf8_lossy(&create_output.stderr);
-        return Err(format!("GlobalShortcuts CreateSession failed: {stderr}"));
-    }
-
-    let request_path = parse_object_path(&String::from_utf8_lossy(&create_output.stdout))
-        .ok_or_else(|| "Could not parse portal request path".to_string())?;
-    let session_handle = derive_session_handle(&request_path, &session_token)
-        .ok_or_else(|| "Could not derive portal session handle".to_string())?;
-
-    let trigger = {
-        let guard = binding
+    let context = WAITING.get_or_init(MainContext::new);
+    let current = || {
+        binding
             .read()
-            .map_err(|_| "Hotkey settings lock was poisoned".to_string())?;
-        format_portal_trigger(&guard).unwrap_or_else(|| "LOGO+space".to_string())
+            .map(|binding| binding.clone())
+            .map_err(|_| "Hotkey settings lock was poisoned".to_string())
     };
+    context
+        .with_thread_default(|| {
+            while !tx.is_closed() {
+                let wanted = current()?;
+                let trigger = format_portal_trigger(&wanted).ok_or("These keys have no name")?;
+                let connection = connect().map_err(|error| error.to_string())?;
+                let session = Session::bind(&connection, context, &trigger, tx)?;
+                ready();
+                while !session.ended.get() && !tx.is_closed() && current()? == wanted {
+                    context.iteration(true);
+                }
+                // This ends the session too.
+                let _ = connection.close_sync(Cancellable::NONE);
+            }
+            Ok(())
+        })
+        .map_err(|error| error.to_string())?
+}
 
-    let bind_arg = format!(
-        "[('{SHORTCUT_ID}', {{'description': <'Toggle Ntem launcher'>, 'preferred_trigger': <'{trigger}'>}})]"
-    );
-    let bind_output = Command::new("gdbus")
-        .args([
-            "call",
-            "--session",
-            "--dest",
-            PORTAL_DEST,
-            "--object-path",
-            PORTAL_PATH,
-            "--method",
-            &format!("{PORTAL_IFACE}.BindShortcuts"),
-            &session_handle,
-            &bind_arg,
-            "",
-            "{}",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|err| format!("Failed to invoke gdbus BindShortcuts: {err}"))?;
+/// A connection of its own, so that closing it touches nothing else.
+fn connect() -> Result<DBusConnection, gio::glib::Error> {
+    let address = gio::dbus_address_get_for_bus_sync(BusType::Session, Cancellable::NONE)?;
+    DBusConnection::for_address_sync(
+        &address,
+        DBusConnectionFlags::AUTHENTICATION_CLIENT | DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+        None,
+        Cancellable::NONE,
+    )
+}
 
-    if !bind_output.status.success() {
-        let stderr = String::from_utf8_lossy(&bind_output.stderr);
-        return Err(format!("GlobalShortcuts BindShortcuts failed: {stderr}"));
-    }
+struct Session {
+    /// The desktop ended it, or its portal was started again.
+    ended: Rc<Cell<bool>>,
+}
 
-    let mut monitor = Command::new("gdbus")
-        .args([
-            "monitor",
-            "--session",
-            "--dest",
-            PORTAL_DEST,
-            "--object-path",
-            PORTAL_PATH,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| format!("Failed to start gdbus monitor: {err}"))?;
+impl Session {
+    fn bind(
+        connection: &DBusConnection,
+        context: &MainContext,
+        trigger: &str,
+        tx: &mpsc::Sender<HotkeyEvent>,
+    ) -> Result<Self, String> {
+        // Tells who is asking. Older portals do not have this, and guess.
+        let nothing: HashMap<&str, Variant> = HashMap::new();
+        let _ = call(
+            connection,
+            "org.freedesktop.host.portal.Registry",
+            "Register",
+            &(APP_ID, nothing.clone()).to_variant(),
+        );
 
-    let stdout = monitor
-        .stdout
-        .take()
-        .ok_or_else(|| "Missing stdout from gdbus monitor".to_string())?;
-    let reader = BufReader::new(stdout);
+        let options = HashMap::from([
+            ("handle_token", "ntem_create".to_variant()),
+            ("session_handle_token", "ntem".to_variant()),
+        ]);
+        let made = request(connection, context, "ntem_create", "CreateSession", &(options,).to_variant())?;
+        let session = made
+            .lookup_value("session_handle", None)
+            .and_then(|handle| handle.str().map(ToString::to_string))
+            .ok_or("The desktop made no session")?;
 
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            break;
+        let id = shortcut_id(trigger);
+        let ended = Rc::new(Cell::new(false));
+        let pressed = {
+            let (tx, session, id) = (tx.clone(), session.clone(), id.clone());
+            move |values: &Variant| {
+                let is = |at, text: &str| values.child_value(at).str() == Some(text);
+                if values.n_children() > 1 && is(0, &session) && is(1, &id) {
+                    // A full queue means that many presses are waiting already.
+                    let _ = tx.try_send(HotkeyEvent::Launch);
+                }
+            }
         };
-        if is_shortcut_activated_line(&line, SHORTCUT_ID)
-            && tx.blocking_send(HotkeyEvent::Launch).is_err()
-        {
-            break;
+        on_signal(connection, PORTAL_IFACE, "Activated", Some(PORTAL_PATH), None, pressed);
+        let end = Rc::clone(&ended);
+        on_signal(connection, "org.freedesktop.portal.Session", "Closed", Some(&session), None, move |_| end.set(true));
+        let end = Rc::clone(&ended);
+        connection.signal_subscribe(
+            Some("org.freedesktop.DBus"),
+            Some("org.freedesktop.DBus"),
+            Some("NameOwnerChanged"),
+            None,
+            Some(PORTAL_DEST),
+            DBusSignalFlags::NONE,
+            move |_, _, _, _, _, _| end.set(true),
+        );
+
+        let handle = ObjectPath::try_from(session).map_err(|error| error.to_string())?;
+        let shortcut = HashMap::from([
+            ("description", "Show or hide Ntem".to_variant()),
+            ("preferred_trigger", trigger.to_variant()),
+        ]);
+        let options = HashMap::from([("handle_token", "ntem_bind".to_variant())]);
+        let asked = (handle, vec![(id.as_str(), shortcut)], "", options).to_variant();
+        let bound = request(connection, context, "ntem_bind", "BindShortcuts", &asked)?;
+        if !has_keys(&bound) {
+            return Err("The desktop gave the shortcut no keys".to_string());
         }
+        Ok(Self { ended })
     }
-
-    let _ = monitor.kill();
-    let _ = monitor.wait();
-    Ok(())
 }
 
-fn parse_object_path(output: &str) -> Option<String> {
-    let start = output.find("'/org/freedesktop/portal/")?;
-    let rest = &output[start + 1..];
-    let end = rest.find('\'')?;
-    Some(rest[..end].to_string())
+/// Some desktops, such as Hyprland, agree but leave the keys to their own settings.
+fn has_keys(bound: &VariantDict) -> bool {
+    bound.lookup_value("shortcuts", None).is_some_and(|shortcuts| {
+        shortcuts.iter().any(|shortcut| {
+            VariantDict::new(Some(&shortcut.child_value(1)))
+                .lookup_value("trigger_description", None)
+                .is_some_and(|keys| keys.str().is_some_and(|keys| !keys.is_empty()))
+        })
+    })
 }
 
-fn derive_session_handle(request_path: &str, session_token: &str) -> Option<String> {
-    // Request path format: /org/freedesktop/portal/desktop/request/<sender>/<token>
-    let marker = "/request/";
-    let idx = request_path.find(marker)?;
-    let after = &request_path[idx + marker.len()..];
-    let sender = after.split('/').next()?;
-    if sender.is_empty() {
-        return None;
+fn call(
+    connection: &DBusConnection,
+    interface: &str,
+    method: &str,
+    values: &Variant,
+) -> Result<Variant, gio::glib::Error> {
+    connection.call_sync(
+        Some(PORTAL_DEST),
+        PORTAL_PATH,
+        interface,
+        method,
+        Some(values),
+        None,
+        DBusCallFlags::NONE,
+        TIMEOUT,
+        Cancellable::NONE,
+    )
+}
+
+fn on_signal(
+    connection: &DBusConnection,
+    interface: &str,
+    signal: &str,
+    path: Option<&str>,
+    arg0: Option<&str>,
+    handle: impl Fn(&Variant) + 'static,
+) {
+    connection.signal_subscribe(
+        Some(PORTAL_DEST),
+        Some(interface),
+        Some(signal),
+        path,
+        arg0,
+        DBusSignalFlags::NONE,
+        move |_, _, _, _, _, values| handle(values),
+    );
+}
+
+/// Calls a method that answers later, maybe after asking the person.
+fn request(
+    connection: &DBusConnection,
+    context: &MainContext,
+    token: &str,
+    method: &str,
+    values: &Variant,
+) -> Result<VariantDict, String> {
+    let name = connection.unique_name().ok_or("No name on the bus")?;
+    let path = request_path(&name, token);
+    let answer: Rc<RefCell<Option<Variant>>> = Rc::default();
+    let heard = Rc::clone(&answer);
+    // Before the call, since the answer may come first.
+    on_signal(connection, "org.freedesktop.portal.Request", "Response", Some(&path), None, move |values| {
+        *heard.borrow_mut() = Some(values.clone());
+    });
+    call(connection, PORTAL_IFACE, method, values)
+        .map_err(|error| format!("GlobalShortcuts {method} failed: {error}"))?;
+    loop {
+        if let Some(values) = answer.take() {
+            return match values.child_value(0).get::<u32>() {
+                Some(0) => Ok(VariantDict::new(Some(&values.child_value(1)))),
+                _ => Err(format!("GlobalShortcuts {method} was refused")),
+            };
+        }
+        if connection.is_closed() {
+            return Err("The session bus is gone".to_string());
+        }
+        context.iteration(true);
     }
-    Some(format!(
-        "/org/freedesktop/portal/desktop/session/{sender}/{session_token}"
-    ))
 }
 
-fn is_shortcut_activated_line(line: &str, shortcut_id: &str) -> bool {
-    line.contains("GlobalShortcuts.Activated") && line.contains(shortcut_id)
+fn request_path(name: &str, token: &str) -> String {
+    let sender = name.trim_start_matches(':').replace('.', "_");
+    format!("{PORTAL_PATH}/request/{sender}/{token}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        derive_session_handle, format_portal_trigger, is_shortcut_activated_line,
-        parse_object_path, SHORTCUT_ID,
-    };
-    use crate::{default_binding, HotkeyBinding};
+    use super::*;
+    use crate::default_binding;
 
     #[test]
     fn formats_default_and_multi_modifier_triggers() {
@@ -292,27 +351,36 @@ mod tests {
             key_code: 30,
         };
         assert_eq!(format_portal_trigger(&binding).as_deref(), Some("CTRL+ALT+a"));
+        assert_eq!(shortcut_id("CTRL+ALT+a"), "launch-CTRL-ALT-a");
     }
 
     #[test]
-    fn parses_request_path_and_derives_session_handle() {
-        let stdout = "(objectpath '/org/freedesktop/portal/desktop/request/1_42/ntem_req_100',)\n";
-        let req = parse_object_path(stdout).unwrap();
-        assert_eq!(req, "/org/freedesktop/portal/desktop/request/1_42/ntem_req_100");
-        let session = derive_session_handle(&req, "ntem_session_100").unwrap();
+    fn knows_where_an_answer_comes() {
         assert_eq!(
-            session,
-            "/org/freedesktop/portal/desktop/session/1_42/ntem_session_100"
+            request_path(":1.42", "ntem_bind"),
+            "/org/freedesktop/portal/desktop/request/1_42/ntem_bind"
         );
     }
 
+    /// Needs a portal of its own: see `ntem-hotkey/tests/portal.sh`.
     #[test]
-    fn detects_activated_signal_for_ntem_shortcut() {
-        let line = "/org/freedesktop/portal/desktop: org.freedesktop.portal.GlobalShortcuts.Activated (objectpath '/org/freedesktop/portal/desktop/session/1_42/ntem_session_100', 'ntem-launch', uint64 1234, @a{sv} {})";
-        assert!(is_shortcut_activated_line(line, SHORTCUT_ID));
-        assert!(!is_shortcut_activated_line(
-            "GlobalShortcuts.Deactivated ('ntem-launch')",
-            SHORTCUT_ID
-        ));
+    #[ignore]
+    fn hears_the_shortcut_and_changes_it() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let binding = Arc::new(RwLock::new(default_binding()));
+        let listener = Arc::clone(&binding);
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = run_portal_listener(&tx, &listener, &|| ready.send(Ok(())).unwrap());
+            let _ = ready.send(result);
+        });
+        let soon = std::time::Duration::from_secs(10);
+        is_ready.recv_timeout(soon).unwrap().unwrap();
+        assert_eq!(rx.blocking_recv(), Some(HotkeyEvent::Launch));
+
+        binding.write().unwrap().modifier_codes = vec![vec![29, 97], vec![56, 100]];
+        wake();
+        is_ready.recv_timeout(soon).unwrap().unwrap();
+        assert_eq!(rx.blocking_recv(), Some(HotkeyEvent::Launch));
     }
 }

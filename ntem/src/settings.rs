@@ -234,6 +234,8 @@ impl SettingsStore {
         write_atomic(&self.path, &data)?;
         *current_settings = settings;
         *current_binding = hotkey_binding;
+        drop(current_binding);
+        ntem_hotkey::binding_changed();
         Ok(())
     }
 }
