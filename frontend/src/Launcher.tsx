@@ -778,7 +778,7 @@ export default function Launcher({
       setError("");
       return;
     }
-    const keys = readHotkey(event.nativeEvent);
+    const keys = readHotkey(event.nativeEvent, settings.hyperKey);
     if (!keys) return;
     if (typeof keys === "string") return setError(keys);
     const id = shortcutId(item);

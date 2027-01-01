@@ -4,6 +4,7 @@ mod bluetooth;
 mod clipboard_events;
 mod clipboard_history;
 mod desktop;
+mod hyper;
 mod instance;
 mod job_root;
 mod launch;
@@ -220,6 +221,9 @@ fn save_settings(
     // The desktop has the last word, so nothing is saved that it refuses.
     if before.shortcuts != settings.shortcuts && shortcuts::are_possible() {
         shortcuts.change(&settings.shortcuts)?;
+    }
+    if (before.hyper_key, before.hyper_tap) != (settings.hyper_key, settings.hyper_tap) {
+        shortcuts.set_hyper(settings.hyper_key.then_some(settings.hyper_tap))?;
     }
     store.save(settings.clone())?;
     if search_files_changed {
@@ -1002,6 +1006,12 @@ fn can_set_shortcuts() -> bool {
     shortcuts::are_possible()
 }
 
+/// Whether Ntem can make Caps Lock a Hyper key on this desktop.
+#[tauri::command(async)]
+fn can_set_hyper() -> bool {
+    hyper::is_possible()
+}
+
 /// What to run for an item in the keyboard settings of other desktops.
 #[tauri::command]
 fn shortcut_command(item: &str) -> String {
@@ -1389,6 +1399,14 @@ fn main() {
             },
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
+            // Sway runs this when the Hyper key was only tapped.
+            hyper::CAPITALS => std::process::exit(match hyper::switch_capitals_on_sway() {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("{error}");
+                    1
+                }
+            }),
             package_job::ARGUMENT => std::process::exit(package_job::run()),
             job_root::ALLOW => std::process::exit(job_root::allow()),
             job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
@@ -1444,8 +1462,12 @@ fn main() {
                 SettingsStore::load(settings_path).map_err(std::io::Error::other)?;
             let hotkey_binding = settings_store.hotkey_binding();
             let settings = settings_store.get().map_err(std::io::Error::other)?;
-            let (clipboard_settings, saved_shortcuts) =
-                (settings.clipboard_history, settings.shortcuts);
+            let (clipboard_settings, saved_shortcuts, hyper) =
+                (
+                    settings.clipboard_history,
+                    settings.shortcuts,
+                    settings.hyper_key.then_some(settings.hyper_tap),
+                );
             app.manage(settings_store);
 
             let history_path = app.path().app_data_dir()?.join("clipboard-history.json");
@@ -1509,7 +1531,7 @@ fn main() {
 
             let handle = app.handle().clone();
             let shortcuts = Shortcuts::new(move |id| open_by_id(&handle, id));
-            shortcuts.start(&saved_shortcuts);
+            shortcuts.start(&saved_shortcuts, hyper);
             app.manage(shortcuts);
 
             // The window is created hidden (tauri.conf.json) for `--background`.
@@ -1579,6 +1601,7 @@ fn main() {
             launch_result,
             can_paste,
             can_set_shortcuts,
+            can_set_hyper,
             shortcut_command,
             quit
         ])

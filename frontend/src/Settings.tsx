@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, canPaste, canSetShortcuts, type Extensions, type Snippet } from "./api";
+import { api, canPaste, canSetHyper, canSetShortcuts, type Extensions, type Snippet } from "./api";
 import {
   AutostartSetting,
   Choice,
@@ -16,6 +16,7 @@ import {
 import Icon, { type IconName } from "./Icon";
 import {
   formatHotkey,
+  type HyperTap,
   type ClipboardMaxItems,
   type ClipboardRetentionDays,
   type WebShortcut,
@@ -476,10 +477,37 @@ const COMMANDS: Array<[string, string]> = [
 function KeysPage({ settings, onChange }: SettingsProps) {
   const [possible, setPossible] = useState(true);
   useEffect(() => void canSetShortcuts().then(setPossible), []);
+  const [hyperPossible, setHyperPossible] = useState(false);
+  useEffect(() => void canSetHyper().then(setHyperPossible), []);
   const { shortcuts } = settings;
   return (
     <>
       <h2>Your shortcuts</h2>
+      {(hyperPossible || settings.hyperKey) && (
+        <Row
+          detail="Hold Caps Lock for Ctrl, Alt, Shift and Super at once, in every program. Shift + Caps Lock does what Caps Lock did."
+          title="Hyper key"
+        >
+          <Switch
+            checked={settings.hyperKey}
+            label="Hyper key"
+            onChange={(hyperKey) => void onChange({ hyperKey })}
+          />
+        </Row>
+      )}
+      {settings.hyperKey && (
+        <Row detail="What Caps Lock does when you only tap it." title="Quick press">
+          <Choice<HyperTap>
+            label="Quick press"
+            onChange={(hyperTap) => void onChange({ hyperTap })}
+            options={[
+              ["capitals", "Capitals on or off"],
+              ["nothing", "Nothing"],
+            ]}
+            value={settings.hyperTap}
+          />
+        </Row>
+      )}
       {shortcuts.map((shortcut) => (
         <Row key={shortcut.item} title={shortcut.name}>
           <kbd>{formatHotkey(shortcut.keys)}</kbd>

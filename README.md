@@ -63,6 +63,9 @@ Ntem was called Vela until December 2026. It moves your old settings and history
   - If the app is open already, its keys switch to the window you used last instead of opening another. Apps that run in a terminal, and those whose desktop file does not say what their windows are called, may open again.
   - Ntem tells you when the keys are taken already. Sway does not let apps see that.
   - Other desktops, such as GNOME and KDE, set shortcuts in their own settings. There, “Copy command for a shortcut” gives you the command to enter, such as `ntem --open ntem.files`.
+- **Hyper key** — turn it on in Settings → Keys, and holding Caps Lock counts as Ctrl, Alt, Shift and Super at once. Few programs use those together, so you get a whole keyboard of free shortcuts. A quick tap still turns capitals on and off. It works in every program, not only Ntem.
+  - Shift + Caps Lock is then the old Caps Lock, or the compose key if Caps Lock had that.
+  - Works on Hyprland, Sway and X11 (which needs `xkbcomp`). Your configuration files stay as they are, and turning it off brings the old key back.
 
 ---
 
