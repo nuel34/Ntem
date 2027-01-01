@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    error::Error,
     fs::File,
     os::{
         fd::OwnedFd,
@@ -48,7 +49,13 @@ impl Key {
 impl Keymap {
     /// The layouts in use on this desktop.
     pub fn read() -> Self {
-        read_text().map(|text| Self::parse(&text)).unwrap_or_default()
+        match read_text() {
+            Ok(text) => Self::parse(&text),
+            Err(error) => {
+                tracing::warn!(%error, "Could not read the keyboard layout");
+                Self::default()
+            }
+        }
     }
 
     /// The key that gives `symbol` in this layout or else in another one, as
@@ -115,33 +122,33 @@ fn lists(text: &str) -> Vec<Vec<String>> {
 #[derive(Default)]
 struct Reader {
     has_keyboard: bool,
-    text: Option<String>,
+    text: Option<Result<String, Box<dyn Error>>>,
 }
 
-fn read_text() -> Option<String> {
-    let connection = Connection::connect_to_env().ok()?;
-    let (globals, mut queue) = registry_queue_init::<Reader>(&connection).ok()?;
+fn read_text() -> Result<String, Box<dyn Error>> {
+    let connection = Connection::connect_to_env()?;
+    let (globals, mut queue) = registry_queue_init::<Reader>(&connection)?;
     let handle = queue.handle();
-    let seat: WlSeat = globals.bind(&handle, 1..=1, ()).ok()?;
+    let seat: WlSeat = globals.bind(&handle, 1..=1, ())?;
     let mut reader = Reader::default();
-    queue.roundtrip(&mut reader).ok()?;
+    queue.roundtrip(&mut reader)?;
     if !reader.has_keyboard {
-        return None;
+        return Err("There is no keyboard".into());
     }
     seat.get_keyboard(&handle, ());
-    queue.roundtrip(&mut reader).ok()?;
-    reader.text
+    queue.roundtrip(&mut reader)?;
+    reader.text.ok_or("The desktop gave no layout")?
 }
 
 /// The desktop may share one file with every app, so this leaves its place alone.
-fn read_file(file: OwnedFd, size: u32) -> Option<String> {
+fn read_file(file: OwnedFd, size: u32) -> Result<String, Box<dyn Error>> {
     let file = File::from(file);
-    let size = u64::from(size).min(file.metadata().ok()?.size());
-    let mut text = vec![0; size.try_into().ok()?];
-    file.read_exact_at(&mut text, 0).ok()?;
+    let size = u64::from(size).min(file.metadata()?.size());
+    let mut text = vec![0; size.try_into()?];
+    file.read_exact_at(&mut text, 0)?;
     let end = text.iter().position(|byte| *byte == 0).unwrap_or(text.len());
     text.truncate(end);
-    String::from_utf8(text).ok()
+    Ok(String::from_utf8(text)?)
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for Reader {
@@ -186,7 +193,7 @@ impl Dispatch<WlKeyboard, ()> for Reader {
             size,
         } = event
         {
-            reader.text = read_file(fd, size);
+            reader.text = Some(read_file(fd, size));
         }
     }
 }

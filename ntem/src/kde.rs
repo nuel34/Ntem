@@ -436,9 +436,15 @@ fn numbers(keys: &HotkeyPreference, keymap: &Keymap) -> Result<Vec<i32>, String>
         };
         found.extend(key.filter(|key| !found.contains(key)));
     }
-    if found.is_empty() {
-        // Without Latin letters, KDE goes by where they usually are.
+    if found.is_empty() && keymap.layouts() == 0 {
         found.extend(keys.key_name().chars().next().map(|one| modifiers | number(one)));
+    }
+    if found.is_empty() {
+        // KDE looks for a Latin letter in the other layouts, but here is none.
+        return Err(format!(
+            "KDE knows {} only with a layout that has Latin letters, such as English, next to yours",
+            keys.key_name()
+        ));
     }
     Ok(found)
 }
@@ -451,20 +457,25 @@ fn sequence(key: i32) -> (Vec<i32>,) {
 pub fn bind(keys: &HotkeyPreference, action: &str, name: &str) -> Result<(), String> {
     let wanted = numbers(keys, &Keymap::read())?;
     let connection = session()?;
+    let taken = |by: Option<String>| match by.filter(|by| !by.is_empty()) {
+        Some(other) => format!("{} is already used for “{other}”", keys.label()),
+        None => format!("{} is already used on this desktop", keys.label()),
+    };
+    // Since Plasma 6.4, KDE lets two things have the same keys, and only one gets them.
+    if let Some(other) = used_for(&connection, wanted[0]) {
+        return Err(taken(Some(other)));
+    }
     let id = vec![GROUP, action, "Ntem", name];
     call(&connection, SHORTCUTS, "doRegister", Some(&(&id,).to_variant()))?;
     let sequences: Vec<_> = wanted.iter().copied().map(sequence).collect();
     let values = (&id, sequences, IN_USE_NOW).to_variant();
     let given = call(&connection, SHORTCUTS, "setShortcutKeys", Some(&values))?;
-    // KDE leaves out keys that something else has.
+    // Before that, it left out keys that something else has.
     if first_keys(&given.child_value(0)).contains(&wanted[0]) {
         return Ok(());
     }
     let _ = unbind(action);
-    Err(match used_for(&connection, wanted[0]) {
-        Some(other) => format!("{} is already used for “{other}”", keys.label()),
-        None => format!("{} is already used on this desktop", keys.label()),
-    })
+    Err(taken(None))
 }
 
 fn first_keys(sequences: &Variant) -> Vec<i32> {
@@ -474,12 +485,13 @@ fn first_keys(sequences: &Variant) -> Vec<i32> {
         .collect()
 }
 
+/// What has these keys, other than Ntem's own shortcuts.
 fn used_for(connection: &DBusConnection, key: i32) -> Option<String> {
     let values = (sequence(key), (0i32,)).to_variant();
     let found = call(connection, SHORTCUTS, "globalShortcutsByKey", Some(&values)).ok()?;
-    let first = found.child_value(0).iter().next()?;
-    let name = first.child_value(1).str()?.trim().to_string();
-    (!name.is_empty()).then_some(name)
+    let other = found.child_value(0).iter().find(|one| one.child_value(2).str() != Some(GROUP))?;
+    let name = other.child_value(1);
+    Some(name.str().unwrap_or_default().trim().to_string())
 }
 
 pub fn unbind(action: &str) -> Result<(), String> {
@@ -565,6 +577,19 @@ mod tests {
         assert_eq!(numbers(&["super", "shift"], "Space", &keymap), [meta | SHIFT | 0x20]);
         assert_eq!(numbers(&["super"], "F12", &keymap), [meta | 0x0100_003b]);
         assert_eq!(numbers(&["ctrl"], "KeyB", &Keymap::default()), [ctrl | 0x42]);
+        let russian = Keymap::of("<AD01> = 24;\nxkb_symbols { key <AD01> { [ Cyrillic_shorti ] }; };");
+        let keys = |key: &str| HotkeyPreference { modifiers: vec!["super".into()], key: key.into() };
+        assert!(super::numbers(&keys("KeyQ"), &russian).unwrap_err().contains("Latin"));
+        assert!(super::numbers(&keys("Enter"), &russian).is_ok());
+    }
+
+    fn use_layout(number: usize) {
+        let keyboard = ("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts");
+        if layout() != number {
+            let values = (number as u32,).to_variant();
+            call(&session().unwrap(), keyboard, "setLayout", Some(&values)).unwrap();
+            assert_eq!(layout(), number);
+        }
     }
 
     /// Needs KDE Plasma's window manager and two windows: see `ntem/tests/kde.sh`.
@@ -596,11 +621,22 @@ mod tests {
         }
         assert!(windows::switch_to("{00000000-0000-0000-0000-000000000000}").is_err());
 
+        let keymap = Keymap::read();
+        println!("{} layouts, {} in use, V is {}", keymap.layouts(), layout(), keymap.key_of("v", 0, 0));
+        assert!(keymap.layouts() > 0);
+        let all_latin = keymap.key_of("v", 0, 0) != 0;
+
         // `kde.sh` has copied this, and the window saves what is typed into it.
         assert!(paste::is_possible());
-        paste::into_active_window().unwrap();
         let typed = || std::fs::read_to_string(folder.join("one.text")).unwrap_or_default();
-        soon("the text is pasted", &|| typed() == "From the clipboard");
+        // No app knows Ctrl+V without a V anywhere.
+        if all_latin {
+            for times in 1..=keymap.layouts() {
+                use_layout(times - 1);
+                paste::into_active_window().unwrap();
+                soon("the text is pasted", &|| typed() == "From the clipboard".repeat(times));
+            }
+        }
 
         let (tx, rx) = mpsc::channel();
         let shortcuts = Shortcuts::new(move |item| tx.send(item.to_string()).unwrap());
@@ -623,7 +659,7 @@ mod tests {
             keys.push(shortcut.keys.key_code().unwrap().into());
             paste::press_on_kde(|_, _| keys).unwrap();
         };
-        let all = [
+        let mut all = vec![
             make(&["ctrl", "alt"], "KeyB"),
             make(&["super", "alt"], "KeyQ"),
             make(&["super", "shift"], "KeyY"),
@@ -633,11 +669,17 @@ mod tests {
             make(&["ctrl", "shift"], "Tab"),
             make(&["super", "alt"], "Enter"),
             make(&["ctrl", "alt"], "ArrowUp"),
-            make(&["super"], "F6"),
+            make(&["super", "alt"], "F6"),
         ];
+        if !all_latin {
+            let error = shortcuts.change(&all[..1]).unwrap_err();
+            assert!(error.contains("Latin"), "{error}");
+            all.retain(|one| !one.keys.key.starts_with("Key"));
+        }
         shortcuts.change(&all).unwrap();
         let mut lost = Vec::new();
-        for shortcut in &all {
+        for (shortcut, layout) in all.iter().zip((0..keymap.layouts()).cycle()) {
+            use_layout(layout);
             press(shortcut);
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(item) => assert_eq!(item, shortcut.item),
@@ -646,9 +688,12 @@ mod tests {
         }
         assert!(lost.is_empty(), "not heard: {lost:?}");
 
-        // KDE shows its overview with these keys.
-        let error = shortcuts.change(&[make(&["super"], "KeyW")]);
-        println!("Keys that KDE uses: {error:?}");
+        use_layout(0);
+
+        // KDE moves the mouse with these keys, whatever the layout.
+        let error = shortcuts.change(&[make(&["super"], "F6")]).unwrap_err();
+        println!("{error}");
+        assert!(error.contains("Super + F6 is already used for “"), "{error}");
         shortcuts.change(&all[..1]).unwrap();
         press(&all[1]);
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());

@@ -20,6 +20,12 @@ if [ "$(id -u)" = 0 ]; then
     # places where the package puts them.
     install -Dm755 "$here/../../ntem-tests" /usr/bin/ntem
     install -Dm644 "$here/../../packaging/ntem.desktop" /usr/share/applications/ntem.desktop
+    # Plasma brings this list of programs along, and KDE finds none without it.
+    if [ ! -e /etc/xdg/menus/applications.menu ]; then
+        mkdir -p /etc/xdg/menus
+        printf '<!DOCTYPE Menu PUBLIC "-//freedesktop//DTD Menu 1.0//EN" "http://www.freedesktop.org/standards/menu-spec/1.0/menu.dtd">\n<Menu><Name>Applications</Name><DefaultAppDirs/><DefaultDirectoryDirs/><Include><All/></Include></Menu>\n' \
+            > /etc/xdg/menus/applications.menu
+    fi
     # It may run faster than others, which containers do not allow.
     setcap -r "$(command -v kwin_wayland)" 2> /dev/null || true
     useradd -m person
