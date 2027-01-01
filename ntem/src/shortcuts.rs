@@ -6,6 +6,7 @@
 //! their own keyboard settings can run the same command.
 
 use crate::{
+    hyper,
     settings::{HotkeyPreference, Shortcut},
     windows::{desktop, run, Desktop},
 };
@@ -16,7 +17,10 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::Duration,
 };
 use x11rb::{
@@ -39,6 +43,8 @@ pub struct Shortcuts {
     open: Open,
     x11: OnceLock<Arc<RustConnection>>,
     watching: OnceLock<()>,
+    /// Whether Caps Lock is a Hyper key.
+    hyper: Arc<AtomicBool>,
 }
 
 pub fn are_possible() -> bool {
@@ -93,14 +99,20 @@ impl Shortcuts {
             open: Arc::new(open),
             x11: OnceLock::new(),
             watching: OnceLock::new(),
+            hyper: Arc::default(),
         }
     }
 
     /// Sets up the saved shortcuts when Ntem starts. One that fails does not
     /// keep the others from working.
-    pub fn start(&self, saved: &[Shortcut]) {
+    pub fn start(&self, saved: &[Shortcut], hyper: bool) {
         if desktop().is_none() {
             return;
+        }
+        if hyper {
+            if let Err(error) = self.set_hyper(true) {
+                tracing::warn!(%error, "No Hyper key");
+            }
         }
         for shortcut in saved {
             match self.bind(shortcut) {
@@ -120,6 +132,17 @@ impl Shortcuts {
         }
         self.watch();
         result
+    }
+
+    pub fn set_hyper(&self, on: bool) -> Result<(), String> {
+        if on {
+            hyper::turn_on()?;
+        } else {
+            hyper::turn_off()?;
+        }
+        self.hyper.store(on, Ordering::Relaxed);
+        self.watch();
+        Ok(())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Shortcut>> {
@@ -161,15 +184,21 @@ impl Shortcuts {
         }
     }
 
-    /// Hyprland and Sway forget the shortcuts when they read their
-    /// configuration again, so they are then set up anew.
+    /// Hyprland and Sway forget the shortcuts and the Hyper key when they read
+    /// their configuration again, so they are then set up anew.
     fn watch(&self) {
-        if self.lock().is_empty() || !matches!(desktop(), Some(Desktop::Hyprland | Desktop::Sway)) {
+        let nothing = self.lock().is_empty() && !self.hyper.load(Ordering::Relaxed);
+        if nothing || !matches!(desktop(), Some(Desktop::Hyprland | Desktop::Sway)) {
             return;
         }
         self.watching.get_or_init(|| {
-            let bound = Arc::clone(&self.bound);
+            let (bound, hyper) = (Arc::clone(&self.bound), Arc::clone(&self.hyper));
             let again = move || {
+                if hyper.load(Ordering::Relaxed) {
+                    if let Err(error) = hyper::turn_on() {
+                        tracing::warn!(%error, "Hyper key lost");
+                    }
+                }
                 let bound = bound.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 for shortcut in bound.iter() {
                     let result = match desktop() {
@@ -268,7 +297,7 @@ fn hyprland_keys(keys: &HotkeyPreference, between: &str) -> Result<String, Strin
 }
 
 /// Writes `text` as a string of Lua.
-fn lua(text: &str) -> String {
+pub fn lua(text: &str) -> String {
     let mut quoted = String::from("\"");
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b" -_./%:+".contains(&byte) {
@@ -514,6 +543,52 @@ mod tests {
         assert_eq!(used(&["super", "shift"], "Digit4").as_deref(), Some(""));
         assert_eq!(used(&["super", "alt"], "KeyB"), None);
         assert_eq!(used(&["super"], "KeyR"), None);
+    }
+
+    /// Needs an X server of its own: see `.github/workflows/test.yml`.
+    #[test]
+    #[ignore]
+    fn caps_lock_becomes_a_hyper_key_on_x11() {
+        use std::sync::mpsc;
+        use x11rb::protocol::{xproto, xtest::ConnectionExt as _};
+
+        const CAPS: u8 = 66;
+        const B: u8 = 56;
+        let (tx, rx) = mpsc::channel();
+        let shortcuts = Shortcuts::new(move |item| tx.send(item.to_string()).unwrap());
+        let all = Shortcut {
+            keys: keys(&["super", "ctrl", "alt", "shift"], "KeyB"),
+            item: "one".to_string(),
+            name: "one".to_string(),
+        };
+        let (keyboard, _) = x11rb::connect(None).unwrap();
+        let root = keyboard.setup().roots[0].root;
+        let press = || {
+            std::thread::sleep(Duration::from_millis(20));
+            for (kind, code) in [
+                (xproto::KEY_PRESS_EVENT, CAPS),
+                (xproto::KEY_PRESS_EVENT, B),
+                (xproto::KEY_RELEASE_EVENT, B),
+                (xproto::KEY_RELEASE_EVENT, CAPS),
+            ] {
+                keyboard.xtest_fake_input(kind, code, 0, root, 0, 0, 0).unwrap().check().unwrap();
+            }
+        };
+        let held = || u16::from(keyboard.query_pointer(root).unwrap().reply().unwrap().mask);
+        let (soon, quiet) = (Duration::from_secs(3), Duration::from_millis(400));
+
+        assert!(hyper::is_possible());
+        shortcuts.set_hyper(true).unwrap();
+        shortcuts.set_hyper(true).unwrap();
+        shortcuts.change(&[all]).unwrap();
+        press();
+        assert_eq!(rx.recv_timeout(soon).unwrap(), "one");
+        assert_eq!(held(), 0);
+
+        shortcuts.set_hyper(false).unwrap();
+        press();
+        assert!(rx.recv_timeout(quiet).is_err());
+        assert_eq!(held(), u16::from(ModMask::LOCK));
     }
 
     /// Needs an X server of its own: see `.github/workflows/test.yml`.
