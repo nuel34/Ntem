@@ -254,6 +254,8 @@ Ntem/
 
 ## Roadmap
 
+What comes next, and what 1.0 has to do, is in the [roadmap](docs/roadmap.md). Done so far:
+
 - [x] **evdev hotkey wiring** — Super+Space detection via `/dev/input` events on Linux
 - [x] **Extensions** — a list to install from, and your own programs ([guide](docs/extensions.md))
 - [x] **Clipboard History** — searchable text, rich text, image, and file-reference history, persisted across sessions with configurable retention and size limits
