@@ -333,6 +333,11 @@ export default function Launcher({
   asked,
   onAsked,
 =======
+<<<<<<< HEAD
+  asked,
+  onAsked,
+=======
+>>>>>>> origin/main
 >>>>>>> origin/main
   onChange,
   onShortcuts,
@@ -345,6 +350,12 @@ export default function Launcher({
   asked: ResultItem | null;
   onAsked: () => void;
 =======
+<<<<<<< HEAD
+  /** What a keyboard shortcut has just asked for. */
+  asked: ResultItem | null;
+  onAsked: () => void;
+=======
+>>>>>>> origin/main
 >>>>>>> origin/main
   onChange: (change: Partial<AppSettings>) => Promise<boolean>;
   /** Fails when the keys are taken. */
@@ -1409,7 +1420,11 @@ export default function Launcher({
 <<<<<<< HEAD
         {newerVersion && view === "root" && !change && !confirming && (
 =======
+<<<<<<< HEAD
+        {newerVersion && view === "root" && !change && !confirming && (
+=======
         {newerVersion && view === "root" && !actions && !change && !confirming && (
+>>>>>>> origin/main
 >>>>>>> origin/main
           <button
             className="hint news"

@@ -56,6 +56,11 @@ export default function App() {
   /** What a keyboard shortcut has just asked for. */
   const [asked, setAsked] = useState<ResultItem | null>(null);
 =======
+<<<<<<< HEAD
+  /** What a keyboard shortcut has just asked for. */
+  const [asked, setAsked] = useState<ResultItem | null>(null);
+=======
+>>>>>>> origin/main
 >>>>>>> origin/main
   const [inSettings, setInSettings] = useState(false);
   const [error, setError] = useState("");
@@ -181,14 +186,20 @@ export default function App() {
       ) : (
         <Launcher
 <<<<<<< HEAD
+=======
+<<<<<<< HEAD
+>>>>>>> origin/main
           asked={asked}
           newerVersion={newerVersion}
           onAsked={() => setAsked(null)}
           onChange={change}
           onShortcuts={changeShortcuts}
+<<<<<<< HEAD
+=======
 =======
           newerVersion={newerVersion}
           onChange={change}
+>>>>>>> origin/main
 >>>>>>> origin/main
           onOpenSettings={openSettings}
           settings={settings}
