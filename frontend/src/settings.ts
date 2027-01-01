@@ -32,7 +32,11 @@ export type AppSettings = {
   shortcuts: Shortcut[];
   /** Holding Caps Lock is Ctrl, Alt, Shift and Super at once. */
   hyperKey: boolean;
+  /** What a quick press of the Hyper key does. */
+  hyperTap: HyperTap;
 };
+
+export type HyperTap = "capitals" | "nothing";
 
 const supportedKeys = new Set([
   "Space",

@@ -16,6 +16,7 @@ import {
 import Icon, { type IconName } from "./Icon";
 import {
   formatHotkey,
+  type HyperTap,
   type ClipboardMaxItems,
   type ClipboardRetentionDays,
   type WebShortcut,
@@ -491,6 +492,19 @@ function KeysPage({ settings, onChange }: SettingsProps) {
             checked={settings.hyperKey}
             label="Hyper key"
             onChange={(hyperKey) => void onChange({ hyperKey })}
+          />
+        </Row>
+      )}
+      {settings.hyperKey && (
+        <Row detail="What Caps Lock does when you only tap it." title="Quick press">
+          <Choice<HyperTap>
+            label="Quick press"
+            onChange={(hyperTap) => void onChange({ hyperTap })}
+            options={[
+              ["capitals", "Capitals on or off"],
+              ["nothing", "Nothing"],
+            ]}
+            value={settings.hyperTap}
           />
         </Row>
       )}

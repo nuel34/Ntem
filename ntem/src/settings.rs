@@ -44,6 +44,18 @@ pub struct AppSettings {
     /// Holding Caps Lock is Ctrl, Alt, Shift and Super at once.
     #[serde(default)]
     pub hyper_key: bool,
+    /// What a quick press of the Hyper key does.
+    #[serde(default)]
+    pub hyper_tap: HyperTap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HyperTap {
+    /// Turns capitals on or off, as Caps Lock always did.
+    #[default]
+    Capitals,
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +105,7 @@ impl Default for AppSettings {
             pinned_apps: Vec::new(),
             shortcuts: Vec::new(),
             hyper_key: false,
+            hyper_tap: HyperTap::default(),
         }
     }
 }

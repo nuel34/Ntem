@@ -222,8 +222,8 @@ fn save_settings(
     if before.shortcuts != settings.shortcuts && shortcuts::are_possible() {
         shortcuts.change(&settings.shortcuts)?;
     }
-    if before.hyper_key != settings.hyper_key {
-        shortcuts.set_hyper(settings.hyper_key)?;
+    if (before.hyper_key, before.hyper_tap) != (settings.hyper_key, settings.hyper_tap) {
+        shortcuts.set_hyper(settings.hyper_key.then_some(settings.hyper_tap))?;
     }
     store.save(settings.clone())?;
     if search_files_changed {
@@ -1399,6 +1399,14 @@ fn main() {
             },
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
+            // Sway runs this when the Hyper key was only tapped.
+            hyper::CAPITALS => std::process::exit(match hyper::switch_capitals_on_sway() {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("{error}");
+                    1
+                }
+            }),
             package_job::ARGUMENT => std::process::exit(package_job::run()),
             job_root::ALLOW => std::process::exit(job_root::allow()),
             job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
@@ -1454,8 +1462,12 @@ fn main() {
                 SettingsStore::load(settings_path).map_err(std::io::Error::other)?;
             let hotkey_binding = settings_store.hotkey_binding();
             let settings = settings_store.get().map_err(std::io::Error::other)?;
-            let (clipboard_settings, saved_shortcuts, hyper_key) =
-                (settings.clipboard_history, settings.shortcuts, settings.hyper_key);
+            let (clipboard_settings, saved_shortcuts, hyper) =
+                (
+                    settings.clipboard_history,
+                    settings.shortcuts,
+                    settings.hyper_key.then_some(settings.hyper_tap),
+                );
             app.manage(settings_store);
 
             let history_path = app.path().app_data_dir()?.join("clipboard-history.json");
@@ -1519,7 +1531,7 @@ fn main() {
 
             let handle = app.handle().clone();
             let shortcuts = Shortcuts::new(move |id| open_by_id(&handle, id));
-            shortcuts.start(&saved_shortcuts, hyper_key);
+            shortcuts.start(&saved_shortcuts, hyper);
             app.manage(shortcuts);
 
             // The window is created hidden (tauri.conf.json) for `--background`.

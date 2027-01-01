@@ -7,7 +7,7 @@
 
 use crate::{
     hyper,
-    settings::{HotkeyPreference, Shortcut},
+    settings::{HotkeyPreference, HyperTap, Shortcut},
     windows::{desktop, run, Desktop},
 };
 use ntem_core::web_search::encode_path;
@@ -18,7 +18,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock,
     },
     time::Duration,
@@ -43,8 +42,9 @@ pub struct Shortcuts {
     open: Open,
     x11: OnceLock<Arc<RustConnection>>,
     watching: OnceLock<()>,
-    /// Whether Caps Lock is a Hyper key.
-    hyper: Arc<AtomicBool>,
+    /// What a tap of the Hyper key does, if Caps Lock is one.
+    hyper: Arc<Mutex<Option<HyperTap>>>,
+    listening_for_taps: OnceLock<()>,
 }
 
 pub fn are_possible() -> bool {
@@ -79,6 +79,10 @@ pub fn decode(text: &str) -> Option<String> {
 
 /// The same, with the full path of this Ntem where that is safe to write.
 fn full_command(item: &str) -> String {
+    format!("{} --open {}", program(), encode(item))
+}
+
+pub fn program() -> String {
     let plain = |path: &PathBuf| {
         path.to_str().is_some_and(|path| {
             path.bytes()
@@ -86,8 +90,8 @@ fn full_command(item: &str) -> String {
         })
     };
     match std::env::current_exe().ok().filter(plain) {
-        Some(path) => format!("{} --open {}", path.display(), encode(item)),
-        None => command(item),
+        Some(path) => path.display().to_string(),
+        None => "ntem".to_string(),
     }
 }
 
@@ -100,17 +104,18 @@ impl Shortcuts {
             x11: OnceLock::new(),
             watching: OnceLock::new(),
             hyper: Arc::default(),
+            listening_for_taps: OnceLock::new(),
         }
     }
 
     /// Sets up the saved shortcuts when Ntem starts. One that fails does not
     /// keep the others from working.
-    pub fn start(&self, saved: &[Shortcut], hyper: bool) {
+    pub fn start(&self, saved: &[Shortcut], hyper: Option<HyperTap>) {
         if desktop().is_none() {
             return;
         }
-        if hyper {
-            if let Err(error) = self.set_hyper(true) {
+        if hyper.is_some() {
+            if let Err(error) = self.set_hyper(hyper) {
                 tracing::warn!(%error, "No Hyper key");
             }
         }
@@ -134,13 +139,24 @@ impl Shortcuts {
         result
     }
 
-    pub fn set_hyper(&self, on: bool) -> Result<(), String> {
-        if on {
-            hyper::turn_on()?;
-        } else {
-            hyper::turn_off()?;
+    /// Makes Caps Lock a Hyper key that does this when it is only tapped.
+    pub fn set_hyper(&self, tap: Option<HyperTap>) -> Result<(), String> {
+        match tap {
+            Some(tap) => hyper::turn_on(tap)?,
+            None => hyper::turn_off()?,
         }
-        self.hyper.store(on, Ordering::Relaxed);
+        *lock_hyper(&self.hyper) = tap;
+        if tap == Some(HyperTap::Capitals) && desktop() == Some(Desktop::X11) {
+            self.listening_for_taps.get_or_init(|| {
+                let hyper = Arc::clone(&self.hyper);
+                std::thread::spawn(move || {
+                    let wanted = || *lock_hyper(&hyper) == Some(HyperTap::Capitals);
+                    if let Err(error) = hyper::listen_for_taps_on_x11(wanted) {
+                        tracing::warn!(%error, "A tap of the Hyper key does nothing");
+                    }
+                });
+            });
+        }
         self.watch();
         Ok(())
     }
@@ -187,15 +203,15 @@ impl Shortcuts {
     /// Hyprland and Sway forget the shortcuts and the Hyper key when they read
     /// their configuration again, so they are then set up anew.
     fn watch(&self) {
-        let nothing = self.lock().is_empty() && !self.hyper.load(Ordering::Relaxed);
+        let nothing = self.lock().is_empty() && lock_hyper(&self.hyper).is_none();
         if nothing || !matches!(desktop(), Some(Desktop::Hyprland | Desktop::Sway)) {
             return;
         }
         self.watching.get_or_init(|| {
             let (bound, hyper) = (Arc::clone(&self.bound), Arc::clone(&self.hyper));
             let again = move || {
-                if hyper.load(Ordering::Relaxed) {
-                    if let Err(error) = hyper::turn_on() {
+                if let Some(tap) = *lock_hyper(&hyper) {
+                    if let Err(error) = hyper::turn_on(tap) {
                         tracing::warn!(%error, "Hyper key lost");
                     }
                 }
@@ -268,6 +284,10 @@ impl Shortcuts {
     }
 }
 
+fn lock_hyper(hyper: &Mutex<Option<HyperTap>>) -> std::sync::MutexGuard<'_, Option<HyperTap>> {
+    hyper.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn keycode(keys: &HotkeyPreference) -> Result<u16, String> {
     keys.key_code()
         .map(|code| code + KEYCODE_OFFSET)
@@ -310,7 +330,7 @@ pub fn lua(text: &str) -> String {
     quoted
 }
 
-fn hyprctl(arguments: &[&str]) -> Result<(), String> {
+pub fn hyprctl(arguments: &[&str]) -> Result<(), String> {
     let answer = run("hyprctl", arguments)?;
     match answer.trim() {
         "ok" => Ok(()),
@@ -578,14 +598,34 @@ mod tests {
         let (soon, quiet) = (Duration::from_secs(3), Duration::from_millis(400));
 
         assert!(hyper::is_possible());
-        shortcuts.set_hyper(true).unwrap();
-        shortcuts.set_hyper(true).unwrap();
+        shortcuts.set_hyper(Some(HyperTap::Nothing)).unwrap();
+        shortcuts.set_hyper(Some(HyperTap::Capitals)).unwrap();
         shortcuts.change(&[all]).unwrap();
         press();
         assert_eq!(rx.recv_timeout(soon).unwrap(), "one");
+        std::thread::sleep(quiet);
         assert_eq!(held(), 0);
 
-        shortcuts.set_hyper(false).unwrap();
+        // Only a quick press with no other key turns capitals on and off.
+        let tap = |hold: Duration| {
+            for kind in [xproto::KEY_PRESS_EVENT, xproto::KEY_RELEASE_EVENT] {
+                keyboard.xtest_fake_input(kind, CAPS, 0, root, 0, 0, 0).unwrap().check().unwrap();
+                std::thread::sleep(hold);
+            }
+            std::thread::sleep(quiet);
+        };
+        let lock = u16::from(ModMask::LOCK);
+        tap(Duration::from_millis(50));
+        assert_eq!(held(), lock);
+        tap(Duration::from_millis(700));
+        assert_eq!(held(), lock);
+        tap(Duration::from_millis(50));
+        assert_eq!(held(), 0);
+        shortcuts.set_hyper(Some(HyperTap::Nothing)).unwrap();
+        tap(Duration::from_millis(50));
+        assert_eq!(held(), 0);
+
+        shortcuts.set_hyper(None).unwrap();
         press();
         assert!(rx.recv_timeout(quiet).is_err());
         assert_eq!(held(), u16::from(ModMask::LOCK));
