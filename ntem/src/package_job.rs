@@ -217,12 +217,17 @@ fn run_with_rights(line: &str, doing: &str, mut agreed: impl FnMut()) -> Result<
     let failed = |error: std::io::Error| format!("Could not start: {error}");
     let program = job_root::own_path().ok_or("Could not find Ntem")?;
     let (name, socket) = job_root::listen().map_err(failed)?;
-    give_reason(&format!("{} {}", program.display(), job_root::ALLOW), doing);
+    let mut asked = vec![job_root::ALLOW];
+    if packages::needs_only_pacman(line) {
+        asked.push(job_root::ONLY_PACMAN);
+    }
+    let reason = format!("{doing}. What this starts can change the system until it is done");
+    give_reason(&format!("{} {}", program.display(), asked.join(" ")), &reason);
     let mut words = packages::ASK.split(' ');
     let mut rights = Command::new(words.next().unwrap_or_default())
         .args(words)
         .arg(program)
-        .arg(job_root::ALLOW)
+        .args(asked)
         .env("SHELL", "/bin/sh")
         .stdin(socket)
         .stdout(Stdio::piped())

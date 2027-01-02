@@ -7,7 +7,7 @@
   <vendor_url>https://github.com/nuel34/Ntem</vendor_url>
   <action id="com.ntem.launcher.change-software">
     <description>Install, update or remove software with Ntem</description>
-    <message>Ntem needs your permission to install, update or remove software</message>
+    <message>Ntem needs your permission to install, update or remove software. What it starts for that can change the system until it is done</message>
     <icon_name>ntem</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
