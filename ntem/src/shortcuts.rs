@@ -1,11 +1,13 @@
 //! Keyboard shortcuts that open an app or a command from anywhere.
 //!
 //! Hyprland and Sway are asked to run `ntem --open <item>` for the keys, for as
-//! long as they run; their configuration files stay as they are. On X11, Ntem
-//! listens for the keys itself. Other desktops do not let apps do this, but
+//! long as they run; their configuration files stay as they are. KDE Plasma
+//! tells Ntem when the keys are pressed, and on X11, Ntem listens for them
+//! itself. Other desktops do not let apps do this, but
 //! their own keyboard settings can run the same command.
 
 use crate::{
+    kde,
     settings::{HotkeyPreference, Shortcut},
     windows::{desktop, run, Desktop},
 };
@@ -39,6 +41,7 @@ pub struct Shortcuts {
     open: Open,
     x11: OnceLock<Arc<RustConnection>>,
     watching: OnceLock<()>,
+    hears_kde: OnceLock<()>,
 }
 
 pub fn are_possible() -> bool {
@@ -86,13 +89,14 @@ fn full_command(item: &str) -> String {
 }
 
 impl Shortcuts {
-    /// `open` is called with the item when its keys are pressed on X11.
+    /// `open` is called with the item when its keys are pressed on KDE or X11.
     pub fn new(open: impl Fn(&str) + Send + Sync + 'static) -> Self {
         Self {
             bound: Arc::default(),
             open: Arc::new(open),
             x11: OnceLock::new(),
             watching: OnceLock::new(),
+            hears_kde: OnceLock::new(),
         }
     }
 
@@ -131,7 +135,7 @@ impl Shortcuts {
     fn switch(&self, wanted: &[Shortcut]) -> Result<(), String> {
         let bound = self.lock().clone();
         for old in bound.iter().filter(|old| !wanted.contains(old)) {
-            self.unbind(&old.keys)?;
+            self.unbind(old)?;
             self.lock().retain(|one| one != old);
         }
         for new in wanted.iter().filter(|new| !bound.contains(new)) {
@@ -145,17 +149,23 @@ impl Shortcuts {
         match desktop() {
             Some(Desktop::Hyprland) => bind_on_hyprland(shortcut),
             Some(Desktop::Sway) => bind_on_sway(shortcut),
+            Some(Desktop::Kde) => {
+                self.listen_on_kde();
+                bind_on_kde(shortcut)
+            }
             Some(Desktop::X11) => self.bind_on_x11(&shortcut.keys),
             None => Err("This desktop does not let apps set shortcuts".to_string()),
         }
     }
 
-    fn unbind(&self, keys: &HotkeyPreference) -> Result<(), String> {
+    fn unbind(&self, shortcut: &Shortcut) -> Result<(), String> {
+        let keys = &shortcut.keys;
         match desktop() {
             Some(Desktop::Hyprland) => unbind_on_hyprland(keys),
             Some(Desktop::Sway) => {
                 run("swaymsg", &["--", "unbindcode", &sway_keys(keys)?]).map(|_| ())
             }
+            Some(Desktop::Kde) => kde::unbind(&encode(&shortcut.item)),
             Some(Desktop::X11) => self.unbind_on_x11(keys),
             None => Ok(()),
         }
@@ -188,6 +198,37 @@ impl Shortcuts {
                 };
                 std::thread::sleep(WATCH_RETRY);
             });
+        });
+    }
+
+    fn listen_on_kde(&self) {
+        self.hears_kde.get_or_init(|| {
+            let (bound, again, open) =
+                (Arc::clone(&self.bound), Arc::clone(&self.bound), Arc::clone(&self.open));
+            let (ready, is_ready) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let result = kde::listen(
+                    move || drop(ready.send(())),
+                    move |action| {
+                        let in_use = |item: &String| copy_of(&bound).iter().any(|one| one.item == *item);
+                        if let Some(item) = decode(action).filter(in_use) {
+                            open(&item);
+                        }
+                    },
+                    move || {
+                        for shortcut in copy_of(&again) {
+                            if let Err(error) = bind_on_kde(&shortcut) {
+                                tracing::warn!(%error, name = shortcut.name, "Shortcut lost");
+                            }
+                        }
+                    },
+                );
+                if let Err(error) = result {
+                    tracing::warn!(%error, "Keyboard shortcuts stopped");
+                }
+            });
+            // A failure drops the other end, so this never waits for nothing.
+            let _ = is_ready.recv_timeout(Duration::from_secs(3));
         });
     }
 
@@ -247,6 +288,16 @@ fn keycode(keys: &HotkeyPreference) -> Result<u16, String> {
 
 fn has(keys: &HotkeyPreference, modifier: &str) -> bool {
     keys.modifiers.iter().any(|one| one == modifier)
+}
+
+fn copy_of(shortcuts: &Mutex<Vec<Shortcut>>) -> Vec<Shortcut> {
+    shortcuts.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+// KDE Plasma
+
+fn bind_on_kde(shortcut: &Shortcut) -> Result<(), String> {
+    kde::bind(&shortcut.keys, &encode(&shortcut.item), &shortcut.name)
 }
 
 // Hyprland

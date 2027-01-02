@@ -1,3 +1,7 @@
+use crate::{
+    kde,
+    windows::{desktop, Desktop},
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -62,6 +66,9 @@ pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        if desktop() == Some(Desktop::Kde) {
+            kde::focus_own_window();
+        }
         let _ = app.emit("ntem://focus-search", ());
     }
 }
