@@ -63,6 +63,12 @@ fn held_back(command: &Command, how: &str) -> Result<Command, String> {
     if let Some(folder) = command.get_current_dir() {
         waiting.current_dir(folder);
     }
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => waiting.env(name, value),
+            None => waiting.env_remove(name),
+        };
+    }
     Ok(waiting)
 }
 

@@ -62,7 +62,15 @@ Each is JSON on one line. The script gets them in order, as `$1`, `$2` and `$3`.
 # @raycast.argument3 { "type": "dropdown", "placeholder": "Size", "data": [{"title": "Small", "value": "s"}, {"title": "Large", "value": "l"}] }
 ```
 
-`"percentEncoded": true` makes the text ready for a web address. Nothing you fill in is stored. Other programs of yours can see it while the script runs, as with any command.
+`"percentEncoded": true` makes the text ready for a web address. Nothing you fill in is stored.
+
+Everyone on the computer can see what a command is started with, and so also what you fill in. To keep a password out of sight, name a variable for it:
+
+```bash
+# @raycast.argument2 { "type": "password", "placeholder": "Token", "env": "TOKEN" }
+```
+
+The script then finds it in `$TOKEN`, and `$2` is empty. `"${TOKEN:-$2}"` works in both Ntem and Raycast. It can't be used in the `terminal` mode.
 
 ## Scripts made for Macs
 

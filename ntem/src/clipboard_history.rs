@@ -1,11 +1,11 @@
 use crate::settings::ClipboardHistorySettings;
+use ntem_core::private_file;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
     hash::{Hash, Hasher},
-    io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -183,9 +183,9 @@ impl ClipboardHistoryStore {
 
         if let Some(bytes) = image_bytes {
             let image_path = self.image_path(id);
-            if let Err(error) = write_atomic(&image_path, bytes) {
+            if let Err(error) = private_file::write(&image_path, bytes) {
                 *entries = previous_entries;
-                return Err(error);
+                return Err(format!("Could not save a copied picture: {error}"));
             }
         }
 
@@ -331,7 +331,8 @@ impl ClipboardHistoryStore {
     fn persist(&self, entries: &[ClipboardEntry]) -> Result<(), String> {
         let data = serde_json::to_vec(entries)
             .map_err(|error| format!("Could not serialize clipboard history: {error}"))?;
-        write_atomic(&self.path, &data)
+        private_file::write(&self.path, &data)
+            .map_err(|error| format!("Could not save {}: {error}", self.path.display()))
     }
 }
 
@@ -365,37 +366,6 @@ fn make_private(path: &Path) {
             }
         }
     }
-}
-
-/// Writes a file that only this user can read.
-fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Clipboard history path has no parent: {}", path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
-
-    let temporary_path = path.with_extension("tmp");
-    let write = || {
-        // A leftover file would keep its old permissions.
-        let _ = fs::remove_file(&temporary_path);
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary_path)?
-            .write_all(data)
-    };
-    write()
-        .map_err(|error| format!("Could not write {}: {error}", temporary_path.display()))?;
-    if let Err(error) = fs::rename(&temporary_path, path) {
-        let _ = fs::remove_file(&temporary_path);
-        return Err(format!(
-            "Could not replace clipboard history file {}: {error}",
-            path.display()
-        ));
-    }
-    Ok(())
 }
 
 fn now_millis() -> u64 {

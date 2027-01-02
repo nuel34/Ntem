@@ -1,5 +1,6 @@
 //! Snippet manager: local persistence, keyword trigger matching, and fuzzy search.
 
+use crate::private_file;
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,6 +27,7 @@ pub struct SnippetStore {
 
 impl SnippetStore {
     pub fn load(path: PathBuf) -> Result<Self, String> {
+        private_file::hide(&path);
         let snippets = match fs::read(&path) {
             Ok(data) => serde_json::from_slice::<Vec<Snippet>>(&data)
                 .map_err(|error| format!("Could not parse {}: {error}", path.display()))?,
@@ -184,25 +186,10 @@ fn now_millis() -> u64 {
 }
 
 fn write_atomic(path: &Path, snippets: &[Snippet]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Snippet store path has no parent: {}", path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
-
     let data = serde_json::to_vec_pretty(snippets)
         .map_err(|error| format!("Could not serialize snippets: {error}"))?;
-    let temporary_path = path.with_extension("tmp");
-    fs::write(&temporary_path, data)
-        .map_err(|error| format!("Could not write {}: {error}", temporary_path.display()))?;
-    if let Err(error) = fs::rename(&temporary_path, path) {
-        let _ = fs::remove_file(&temporary_path);
-        return Err(format!(
-            "Could not replace snippet store {}: {error}",
-            path.display()
-        ));
-    }
-    Ok(())
+    private_file::write(path, &data)
+        .map_err(|error| format!("Could not save {}: {error}", path.display()))
 }
 
 #[cfg(test)]
