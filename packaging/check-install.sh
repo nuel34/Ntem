@@ -115,6 +115,28 @@ if [ "$ID" = arch ]; then
     job remove figlet-fonts
     grep -q done /tmp/answer
 
+    # Building a package runs what others wrote, which may try for more. Only
+    # pacman gets rights, and the user's own programs don't stand in for others.
+    mkdir /home/tester/bin
+    printf '#!/bin/sh\ntouch /tmp/shadowed\n' | tee /home/tester/bin/yay > /home/tester/bin/sudo
+    chmod 755 /home/tester/bin/*
+    mv /usr/bin/yay /tmp/yay
+    cat > /usr/local/bin/yay <<'END'
+#!/bin/bash
+set -x
+if sudo -n touch /root/slipped; then exit 1; fi
+if sudo sh -c 'pacman -V; touch /root/slipped'; then exit 1; fi
+if /usr/bin/sudo -u root -- touch /root/slipped; then exit 1; fi
+sudo -v && sudo pacman -Sy
+END
+    chmod 755 /usr/local/bin/yay
+    PATH="/home/tester/bin:$PATH" job installAur figlet-fonts
+    grep -q done /tmp/answer
+    test ! -e /root/slipped
+    test ! -e /tmp/shadowed
+    rm -r /usr/local/bin/yay /home/tester/bin
+    mv /tmp/yay /usr/bin/yay
+
     # Asks in all the ways that Omarchy's updater does.
     cat > /usr/local/bin/omarchy-update <<'END'
 #!/bin/bash

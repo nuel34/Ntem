@@ -16,9 +16,11 @@ use std::{
 };
 
 /// Programs that install from the AUR, which pacman itself does not.
-const AUR_HELPERS: [&str; 2] = ["yay", "paru"];
+/// Only where the system keeps them, as they get rights.
+const AUR_HELPERS: [&str; 4] =
+    ["/usr/bin/yay", "/usr/bin/paru", "/usr/local/bin/yay", "/usr/local/bin/paru"];
 pub(crate) const UNKNOWN: &str = "Ntem does not know this system's package manager";
-const AUR_SEARCH: &str = "https://aur.archlinux.org/rpc/v5/search/";
+const AUR: &str = "https://aur.archlinux.org";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Manager {
@@ -231,7 +233,7 @@ pub fn aur_helper() -> Option<&'static str> {
     if Manager::here() != Some(Manager::Pacman) {
         return None;
     }
-    AUR_HELPERS.into_iter().find(|helper| terminal::is_installed(helper))
+    AUR_HELPERS.into_iter().find(|helper| Path::new(helper).is_file())
 }
 
 /// When packages were last installed or removed, and the lists last fetched.
@@ -308,24 +310,14 @@ impl Catalogue {
     pub fn search_aur(&self, query: &str, limit: usize) -> Result<Vec<ResultItem>, String> {
         let words = query.trim().to_lowercase();
         let encoded = web_search::encode(&words);
-        let address = format!("{AUR_SEARCH}{encoded}?by=name-desc");
-        let answer = Command::new("curl")
-            .args(["-fsS", "--compressed", "--proto", "=https", "--max-time", "10"])
-            .args(["--max-filesize", "5000000", "-A", "ntem", &address])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map_err(|error| format!("Could not run curl: {error}"))?;
-        if !answer.status.success() {
-            return Err("Could not reach the AUR. Check the internet connection.".to_string());
-        }
+        let answer = ask_aur(&format!("/rpc/v5/search/{encoded}?by=name-desc"), 5_000_000)?;
         let installed: HashSet<_> = self
             .packages
             .iter()
             .filter(|package| package.installed)
             .map(|package| package.name.as_str())
             .collect();
-        read_aur(&answer.stdout, &words, &installed, limit)
+        read_aur(&answer, &words, &installed, limit)
     }
 }
 
@@ -594,6 +586,98 @@ struct AurPackage {
     out_of_date: Option<u64>,
 }
 
+/// Gets `address` from the AUR, or nothing if it is longer than `limit`.
+fn ask_aur(address: &str, limit: u32) -> Result<Vec<u8>, String> {
+    let answer = Command::new("curl")
+        .args(["-fsS", "--compressed", "--proto", "=https", "--max-time", "10"])
+        .args(["--max-filesize", &limit.to_string(), "-A", "ntem", &format!("{AUR}{address}")])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| format!("Could not run curl: {error}"))?;
+    if !answer.status.success() || answer.stdout.len() > limit as usize {
+        return Err("Could not reach the AUR. Check the internet connection.".to_string());
+    }
+    Ok(answer.stdout)
+}
+
+/// One of the texts that a package is built with.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct BuildFile {
+    pub name: String,
+    pub text: String,
+}
+
+/// What runs on this computer to build and install a package of the AUR.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+pub struct Build {
+    /// The build script, and what runs as root when the package is installed.
+    pub scripts: Vec<BuildFile>,
+    /// The maker's other files, such as changes to the source.
+    pub others: Vec<String>,
+}
+
+fn aur_build(name: &str) -> Result<Build, String> {
+    const LIMIT: u32 = 500_000;
+    let failed = |error| format!("Could not get what {name} is built with. {error}");
+    let info = ask_aur(&format!("/rpc/v5/info/{}", web_search::encode(name)), LIMIT).map_err(failed)?;
+    let base = base_in_aur(&info).ok_or_else(|| format!("The AUR has no package {name}"))?;
+    let get = |file: &str| -> Result<String, String> {
+        let [file, base] = [file, &base].map(web_search::encode);
+        let text = ask_aur(&format!("/cgit/aur.git/plain/{file}?h={base}"), LIMIT).map_err(failed)?;
+        Ok(nothing_hidden(&String::from_utf8_lossy(&text)))
+    };
+    let (installs, others) = files_in_srcinfo(&get(".SRCINFO")?);
+    let mut build = Build { scripts: Vec::new(), others };
+    for name in std::iter::once("PKGBUILD".to_string()).chain(installs) {
+        build.scripts.push(BuildFile { text: get(&name)?, name });
+    }
+    Ok(build)
+}
+
+/// Several packages can be built together, under the name of one.
+fn base_in_aur(json: &[u8]) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let base = answer["results"][0]["PackageBase"].as_str()?;
+    (is_safe(base) && !base.contains(' ')).then(|| base.to_string())
+}
+
+/// The install scripts, and the other files that are not from the internet.
+fn files_in_srcinfo(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut installs, mut others) = (Vec::new(), Vec::new());
+    for (key, file) in text.lines().filter_map(|line| line.trim().split_once(" = ")) {
+        let list = match key {
+            "install" => &mut installs,
+            _ if key == "source" || key.starts_with("source_") => &mut others,
+            _ => continue,
+        };
+        if !file.contains("://") && !list.iter().any(|one| one == file) {
+            list.push(file.to_string());
+        }
+    }
+    (installs, others)
+}
+
+/// Shows signs that would hide or turn around a part of the text.
+fn nothing_hidden(text: &str) -> String {
+    text.chars()
+        .map(|letter| match letter {
+            '\n' | '\t' => letter,
+            '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' => '\u{fffd}',
+            _ if letter.is_control() => '\u{fffd}',
+            _ => letter,
+        })
+        .collect()
+}
+
+/// The page of a package, with what others say about it.
+pub fn aur_page(name: &str) -> Result<String, String> {
+    if !is_safe(name) || name.contains(' ') {
+        return Err("That is not a package name".to_string());
+    }
+    Ok(format!("{AUR}/packages/{}", web_search::encode(name)))
+}
+
 fn read_aur(
     json: &[u8],
     query: &str,
@@ -757,6 +841,15 @@ pub fn command_line(task: PackageTask, name: &str) -> Result<String, String> {
     Ok(line)
 }
 
+/// Whether all that `line` asks root for is to run pacman.
+pub fn needs_only_pacman(line: &str) -> bool {
+    let mut programs = line.split(" && ").map(|part| part.strip_prefix("sudo ").unwrap_or(part));
+    programs.all(|part| {
+        let program = part.split(' ').next().unwrap_or_default();
+        program == "pacman" || AUR_HELPERS.contains(&program)
+    })
+}
+
 /// Adds the packages made from the same source. Those often need the very same
 /// version, and apk does nothing, without a word, when one of them is missing.
 /// Reads "name-1.0-r0 x86_64 {source} (license) [installed]".
@@ -798,6 +891,8 @@ pub struct Plan {
     pub download: Option<u64>,
     /// Omarchy's updater takes the AUR along, whether it was chosen or not.
     pub with_aur: bool,
+    /// What a package of the AUR runs, to be read first.
+    pub build: Option<Build>,
 }
 
 /// `known` is the size of the download, if that was worked out before.
@@ -819,6 +914,7 @@ pub fn plan(task: PackageTask, name: &str, known: Option<u64>) -> Result<Plan, S
             plan.also_removed = removed_with(manager, name)?;
             plan.also_removed.retain(|other| other != name);
         }
+        (PackageTask::InstallAur, _) => plan.build = Some(aur_build(name)?),
         (PackageTask::Install, Manager::Pacman) => {
             let sizes = output("pacman", &["-Sp", "--print-format", "%s", "--", name]);
             let sizes = sizes.unwrap_or_default();
@@ -1163,6 +1259,35 @@ local/firefox 160.0-1
         assert!(matches!(items[1].kind, ResultKind::Package { task: PackageTask::Remove, .. }));
         let error = read_aur(br#"{"error":"Too many package results."}"#, "a", &HashSet::new(), 10);
         assert_eq!(error.unwrap_err(), "The AUR says: Too many package results");
+    }
+
+    #[test]
+    fn finds_what_a_package_of_the_aur_runs() {
+        let info = br#"{"results":[{"Name":"zed-git","PackageBase":"zed"}]}"#;
+        assert_eq!(base_in_aur(info).as_deref(), Some("zed"));
+        assert_eq!(base_in_aur(br#"{"results":[]}"#), None);
+        assert_eq!(base_in_aur(br#"{"results":[{"PackageBase":"../a"}]}"#), None);
+        let about = "pkgbase = zed\n\tinstall = zed.install\n\tsource = fix.patch\n\
+                     \tsource = zed.zip::https://zed.dev/zed.zip\n\tsource_x86_64 = run.sh\n\
+                     \npkgname = zed\n\tinstall = zed.install\n\npkgname = zed-git\n\tinstall = git.install\n";
+        let list = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(files_in_srcinfo(about), (list(&["zed.install", "git.install"]), list(&["fix.patch", "run.sh"])));
+        assert_eq!(nothing_hidden("a\tb\n\u{202e}c\u{200b}\rd é"), "a\tb\n\u{fffd}c\u{fffd}\u{fffd}d é");
+        assert!(aur_page("a b").is_err() && aur_page("../a").is_err());
+        assert!(aur_page("zed-git").unwrap().ends_with("/packages/zed-git"));
+    }
+
+    #[test]
+    fn rights_go_no_further_than_needed() {
+        for line in [
+            "/usr/bin/yay -S --needed --noconfirm -- zed-git",
+            "sudo pacman -Syu --noconfirm && /usr/bin/paru -S --aur --noconfirm -- a",
+        ] {
+            assert!(needs_only_pacman(line), "{line}");
+        }
+        for line in ["omarchy-update -y", "sudo apt-get update", "/tmp/yay -S a", "sudo pacman -Sy && omarchy install a"] {
+            assert!(!needs_only_pacman(line), "{line}");
+        }
     }
 
     #[test]

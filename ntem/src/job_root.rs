@@ -34,11 +34,17 @@ use std::{
 pub const ALLOW: &str = "--allow-job";
 /// Starts the job through it.
 pub const ASK: &str = "--ask-for-job";
+/// Follows `ALLOW` when the job only needs root for pacman, as with the AUR.
+pub const ONLY_PACMAN: &str = "only-pacman";
 /// What the part that is root says once it runs.
 pub const ALLOWED: &str = "ntem: allowed";
 /// Tells the programs of the job where to ask.
 const NAME: &str = "NTEM_JOB";
 const SUDO: &str = "/usr/bin/sudo";
+const PACMAN: &str = "/usr/bin/pacman";
+/// Where the system keeps its programs, which are looked for there first.
+const SYSTEM_FOLDERS: [&str; 6] =
+    ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
 const LONGEST: u64 = 8 * 1024 * 1024;
 
 /// Hides `sudo` behind Ntem for what follows, and nothing else.
@@ -102,7 +108,7 @@ struct Peer {
 }
 
 /// The part that is root. Its input is the socket from `listen`.
-pub fn allow() -> i32 {
+pub fn allow(only_pacman: bool) -> i32 {
     // SAFETY: these only tell numbers.
     let (root, asker) = unsafe { (libc::geteuid() == 0, libc::getppid() as u32) };
     let user = std::env::var("PKEXEC_UID").ok().and_then(|id| id.parse::<u32>().ok());
@@ -138,7 +144,7 @@ pub fn allow() -> i32 {
         }
         let (job, over) = (job.clone(), over.clone());
         std::thread::spawn(move || {
-            let status = serve(&stream, &peer, starts, &job).unwrap_or(1);
+            let status = serve(&stream, &peer, starts, only_pacman, &job).unwrap_or(1);
             let _ = (&stream).write_all(&status.to_le_bytes());
             if starts {
                 over.store(true, Ordering::SeqCst);
@@ -186,23 +192,36 @@ fn open_process(process: u32) -> Option<OwnedFd> {
     }
 }
 
-fn file_of(process: &OwnedFd, number: RawFd) -> Stdio {
+fn file_of(process: &OwnedFd, number: RawFd) -> Option<File> {
     // SAFETY: as above.
     unsafe {
         let file = libc::syscall(libc::SYS_pidfd_getfd, process.as_raw_fd(), number, 0);
-        if file < 0 {
-            return Stdio::null();
-        }
-        Stdio::from(File::from_raw_fd(file as RawFd))
+        (file >= 0).then(|| File::from_raw_fd(file as RawFd))
     }
 }
 
-fn serve(stream: &UnixStream, peer: &Peer, starts: bool, job: &AtomicU32) -> Option<i32> {
+fn serve(
+    stream: &UnixStream,
+    peer: &Peer,
+    starts: bool,
+    only_pacman: bool,
+    job: &AtomicU32,
+) -> Option<i32> {
     let asking = open_process(peer.process)?;
     let mut line = Vec::new();
     BufReader::new(stream.take(LONGEST)).read_until(b'\n', &mut line).ok()?;
     let request: Request = serde_json::from_slice(&line).ok()?;
-    let arguments: Vec<_> = request.arguments.into_iter().map(OsString::from_vec).collect();
+    let mut arguments: Vec<_> = request.arguments.into_iter().map(OsString::from_vec).collect();
+    if !starts && only_pacman {
+        let Some(allowed) = for_pacman(arguments) else {
+            if let Some(mut errors) = file_of(&asking, 2) {
+                let _ = writeln!(errors, "sudo: Ntem only allows pacman here");
+            }
+            return Some(1);
+        };
+        arguments = allowed;
+    }
+    let input = |number| file_of(&asking, number).map_or_else(Stdio::null, Stdio::from);
     let user = User { id: peer.user, group: peer.group, name: name_of(peer.user)? };
 
     let shim = own_path()?;
@@ -221,20 +240,22 @@ fn serve(stream: &UnixStream, peer: &Peer, starts: bool, job: &AtomicU32) -> Opt
         command.args(for_user(arguments, &user));
         command
     };
+    let environment: Vec<_> = request
+        .environment
+        .into_iter()
+        .map(|(name, value)| (OsString::from_vec(name), OsString::from_vec(value)))
+        // These would change what root runs.
+        .filter(|(name, _)| !name.as_bytes().starts_with(b"LD_"))
+        .collect();
+    let path = environment.iter().find(|(name, _)| name == "PATH").map(|(_, path)| path.clone());
     command
         .env_clear()
-        .envs(
-            request
-                .environment
-                .into_iter()
-                .map(|(name, value)| (OsString::from_vec(name), OsString::from_vec(value)))
-                // These would change what root runs.
-                .filter(|(name, _)| !name.as_bytes().starts_with(b"LD_")),
-        )
+        .envs(environment)
+        .env("PATH", system_first(&path.unwrap_or_default()))
         .current_dir(format!("/proc/{}/cwd", peer.process))
-        .stdin(file_of(&asking, 0))
-        .stdout(file_of(&asking, 1))
-        .stderr(file_of(&asking, 2));
+        .stdin(input(0))
+        .stdout(input(1))
+        .stderr(input(2));
     // SAFETY: these calls are allowed between fork and exec.
     unsafe {
         command.pre_exec(move || {
@@ -311,6 +332,32 @@ fn name_of(user: u32) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The user may have programs of their own, which must not stand in for the
+/// system's while a job has rights.
+fn system_first(path: &OsStr) -> OsString {
+    let own = std::env::split_paths(path)
+        .filter(|folder| folder.is_absolute() && !SYSTEM_FOLDERS.iter().any(|one| folder == Path::new(one)));
+    let all = SYSTEM_FOLDERS.iter().map(PathBuf::from).chain(own);
+    std::env::join_paths(all).unwrap_or_else(|_| SYSTEM_FOLDERS.join(":").into())
+}
+
+/// What `sudo` gets if it is for pacman, and nothing otherwise. Programs that
+/// build a package run much that others wrote, which may try what it can get.
+fn for_pacman(mut arguments: Vec<OsString>) -> Option<Vec<OsString>> {
+    const FLAGS: [&str; 7] =
+        ["-n", "--non-interactive", "-E", "--preserve-env", "-k", "-v", "--validate"];
+    let mut at = arguments.iter().take_while(|one| FLAGS.iter().any(|flag| one == flag)).count();
+    if arguments.get(at).is_some_and(|one| one == "--") {
+        at += 1;
+    }
+    match arguments.get_mut(at) {
+        Some(program) if program == "pacman" || program == PACMAN => *program = PACMAN.into(),
+        Some(_) => return None,
+        None => {}
+    }
+    Some(arguments)
+}
+
 /// Root calls `sudo` here, so it would name root as the one who asked. Puts the
 /// user there instead, right before the command.
 fn for_user(mut arguments: Vec<OsString>, user: &User) -> Vec<OsString> {
@@ -376,6 +423,29 @@ mod tests {
         for alone in ["-v", "-k", "-n -l pacman", "-i", "--validate"] {
             assert_eq!(told(alone), alone);
         }
+    }
+
+    #[test]
+    fn allows_nothing_but_pacman() {
+        let allowed = |line: &str| {
+            let arguments = line.split(' ').map(OsString::from).collect();
+            let words = for_pacman(arguments)?;
+            Some(words.iter().map(|word| word.to_string_lossy()).collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(allowed("pacman -S foot").unwrap(), "/usr/bin/pacman -S foot");
+        assert_eq!(allowed("-n -- /usr/bin/pacman -U x").unwrap(), "-n -- /usr/bin/pacman -U x");
+        assert_eq!(allowed("-v").unwrap(), "-v");
+        for other in ["sh -c pacman", "-n true", "/tmp/pacman -S x", "-u root pacman", "-i", "-s", "A=b pacman", "-- sh"] {
+            assert_eq!(allowed(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn looks_for_programs_of_the_system_first() {
+        let path = system_first(OsStr::new("/home/me/bin:/usr/bin:.:/opt/x"));
+        let path = path.to_string_lossy();
+        assert_eq!(path, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/me/bin:/opt/x");
+        assert!(system_first(OsStr::new("")).to_string_lossy().ends_with("/sbin:/bin"));
     }
 
     #[test]

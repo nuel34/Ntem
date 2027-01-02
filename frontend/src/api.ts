@@ -195,6 +195,7 @@ export const api = {
   searchAur: (query: string) => invoke<ResultItem[]>("search_aur", { query }),
   planPackage: (task: PackageTask, name: string) =>
     invoke<PackagePlan>("plan_package", { task, name }),
+  openAurPage: (name: string) => invoke("open_aur_page", { name }),
   changePackage: (task: PackageTask, name: string) =>
     /** Tells whether a terminal was opened for it. */
     invoke<boolean>("change_package", { task, name }),
@@ -230,6 +231,8 @@ export interface PackagePlan {
   download: number | null;
   /** Updating the system takes the AUR along, whether it was chosen or not. */
   withAur: boolean;
+  /** What a package of the AUR runs on this computer, to be read first. */
+  build: { scripts: { name: string; text: string }[]; others: string[] } | null;
   /** The terminal then asks for the password, else a window of the system. */
   needsTerminal: boolean;
 }

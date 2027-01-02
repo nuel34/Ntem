@@ -116,7 +116,7 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
   const others = plan.alsoRemoved;
   const notes = [
     task === "installAur" &&
-      "Anyone can add packages to the AUR, and nobody checks them all. Install only what you trust.",
+      "Anyone can add packages to the AUR, and nobody checks them all. Below is what this one runs to be built and installed. Install it only if you trust that.",
     others.length > 0 &&
       `This also removes ${others.slice(0, 12).join(", ")}${
         others.length > 12 ? ` and ${others.length - 12} more` : ""
@@ -125,6 +125,8 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
       "Updating only part of this system can stop apps from working. If that happens, update the rest as well.",
     skipsSystem &&
       "The system has updates too. If one of these stops working, update the system as well.",
+    (takesAur || ((task === "update" || plan.withAur) && waits("AUR"))) &&
+      "AUR packages are built with their makers' newest scripts, which Ntem does not show for updates.",
     plan.withAur && waits("AUR") && "Omarchy updates your AUR packages along with the system.",
     plan.download && `Downloads ${plan.download < 1e5 ? "less than 0.1" : (plan.download / 1e6).toFixed(plan.download < 1e7 ? 1 : 0)} MB.`,
     ((!takesSystem && takesAur) || (task === "update" && waits("AUR")) || (plan.withAur && waits("AUR"))) &&
@@ -138,6 +140,26 @@ function Change({ item, plan, listed }: { item: ResultItem; plan: PackagePlan; l
     <div className="tips">
       <h2 className="group">{title}</h2>
       {notes.map((note) => note && <p className="change-note" key={note}>{note}</p>)}
+      {plan.build && (
+        <>
+          {plan.build.others.length > 0 && (
+            <p className="change-note">It also uses {plan.build.others.join(", ")}, and may need other AUR packages.</p>
+          )}
+          <button
+            onClick={() => void api.openAurPage(name)}
+            onMouseDown={(event) => event.preventDefault()}
+            type="button"
+          >
+            Open its page on the AUR
+          </button>
+          {plan.build.scripts.map((script) => (
+            <section key={script.name}>
+              <h2 className="group">{script.name}</h2>
+              <pre className="build-script">{script.text}</pre>
+            </section>
+          ))}
+        </>
+      )}
     </div>
   );
 }
@@ -1234,6 +1256,12 @@ export default function Launcher({
                 event.preventDefault();
                 setError("");
                 stopJoining();
+              } else if (change && listRef.current) {
+                const page = listRef.current.clientHeight - 40;
+                const steps: Record<string, number> = { ArrowDown: 60, ArrowUp: -60, PageDown: page, PageUp: -page };
+                if (!steps[event.key]) return;
+                event.preventDefault();
+                listRef.current.scrollBy({ top: steps[event.key] });
               }
             }}
             placeholder={passwordLabel}

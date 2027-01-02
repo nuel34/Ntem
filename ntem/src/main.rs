@@ -696,6 +696,12 @@ fn plan_package(
     })
 }
 
+/// Shows where a package of the AUR comes from, with what others say about it.
+#[tauri::command(async)]
+fn open_aur_page(name: String) -> Result<(), String> {
+    open_with_desktop(packages::aur_page(&name)?)
+}
+
 /// Returns whether it opened a terminal, which then asks for the password.
 #[tauri::command(async)]
 fn change_package(app: tauri::AppHandle, task: PackageTask, name: String) -> Result<bool, String> {
@@ -1640,7 +1646,10 @@ fn main() {
             "--toggle" => request = instance::Request::Toggle,
             "--background" => start_hidden = true,
             package_job::ARGUMENT => std::process::exit(package_job::run()),
-            job_root::ALLOW => std::process::exit(job_root::allow()),
+            job_root::ALLOW => {
+                let only_pacman = arguments.next().as_deref() == Some(job_root::ONLY_PACMAN);
+                std::process::exit(job_root::allow(only_pacman))
+            }
             job_root::ASK => std::process::exit(job_root::ask(std::env::args_os().skip(2).collect())),
             _ => {
                 eprintln!("Usage: ntem [--toggle | --open <id> | --background]");
@@ -1830,6 +1839,7 @@ fn main() {
             search_updates,
             package_of_app,
             plan_package,
+            open_aur_page,
             change_package,
             search_windows,
             search_music,
