@@ -91,5 +91,6 @@ extension can have up to 50 files of 1 MB each, and no links.
 An extension is a normal program with all the access you have. Read the code of an
 extension before you add it. "See code" in Settings shows it for those in the list.
 
-Ntem checks every file it downloads against the list, and never replaces or removes a folder
+The list is signed with the key of Ntem's packages, and Ntem refuses any other. It checks every
+file it downloads against the list, and never replaces or removes a folder
 you made yourself.
