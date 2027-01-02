@@ -1,8 +1,9 @@
 //! Ntem's own list of extensions: made from the `extensions` folder of this
 //! repository by `packaging/extension-list.py`, and kept next to the packages.
 //!
-//! Every file is checked against the list before anything is put in place, and
-//! only folders that came from the list are ever replaced or removed.
+//! The list is signed with the key of Ntem's packages, which is part of Ntem, so
+//! a list from anyone else is refused, wherever it comes from. Every file is
+//! checked against the list before anything is put in place, and only folders that came from the list are ever replaced or removed.
 
 use crate::{
     extensions::{load, read_extension},
@@ -12,10 +13,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
-    os::unix::fs::PermissionsExt,
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const ADDRESS: &str = "https://nuel34.github.io/Ntem/extensions";
@@ -24,6 +26,9 @@ const CODE: &str = "https://github.com/nuel34/Ntem/tree/main/extensions";
 const LOCAL_LIST: &str = "NTEM_EXTENSION_LIST";
 /// Marks a folder that came from the list, and holds its version.
 const MARK: &str = ".from-ntem-list";
+
+/// The same key as `ntem-signing-key.asc`, in the form that `gpgv` reads.
+const KEY: &[u8] = include_bytes!("../../packaging/ntem-signing-key.gpg");
 
 const MAX_LIST_BYTES: u64 = 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -61,9 +66,55 @@ struct List {
 
 /// Gets the list. Entries that Ntem could not install safely are left out.
 pub fn fetch() -> Result<Vec<ListedExtension>, String> {
-    let data = get("index.json", MAX_LIST_BYTES)
-        .map_err(|error| format!("Could not get the list of extensions. {error}"))?;
+    let get = |name: &str| {
+        get(name, MAX_LIST_BYTES)
+            .map_err(|error| format!("Could not get the list of extensions. {error}"))
+    };
+    let data = get("index.json")?;
+    // A folder of your own needs no signature.
+    if std::env::var_os(LOCAL_LIST).is_none() {
+        check_signature(&data, &get("index.json.sig")?, KEY)?;
+    }
     read(&data)
+}
+
+/// Whether `signature` was made for `data` with the one key in `key`.
+fn check_signature(data: &[u8], signature: &[u8], key: &[u8]) -> Result<(), String> {
+    if !is_installed("gpgv") {
+        return Err("Checking the list of extensions needs gpgv, which is not installed".to_string());
+    }
+    let run = || -> std::io::Result<bool> {
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let folder =
+            std::env::temp_dir().join(format!("ntem-signature-{}-{time}", std::process::id()));
+        // This fails if someone else has made it.
+        fs::DirBuilder::new().mode(0o700).create(&folder)?;
+        let folder = Unfinished(folder);
+        let (keys, signed) = (folder.0.join("key.gpg"), folder.0.join("list.sig"));
+        fs::write(&keys, key)?;
+        fs::write(&signed, signature)?;
+        let mut child = Command::new("gpgv")
+            .arg("--homedir")
+            .arg(&folder.0)
+            .arg("--keyring")
+            .arg(&keys)
+            .arg(&signed)
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // It may stop reading once it knows that the signature is wrong.
+        let _ = child.stdin.take().expect("stdin is piped").write_all(data);
+        Ok(child.wait()?.success())
+    };
+    match run() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("The list of extensions is not signed by Ntem, so it is not used. \
+                          Try again later"
+            .to_string()),
+        Err(error) => Err(format!("Could not check the list of extensions: {error}")),
+    }
 }
 
 fn read(data: &[u8]) -> Result<Vec<ListedExtension>, String> {
@@ -419,6 +470,70 @@ mod tests {
             assert!(check(&listed(id, 1, &[("a", "")])).is_err(), "{id}");
         }
         assert!(check(&listed("demo", 1, &[("a/b_c-d.py", "")])).is_ok());
+    }
+
+    /// Makes a key of its own, and signs with the script that signs the real list.
+    #[test]
+    fn only_a_list_signed_by_ntem_will_do() {
+        if !["gpg", "gpgv", "bash"].into_iter().all(is_installed) {
+            return;
+        }
+        let work = Temporary::new("signature");
+        let home = work.0.join("gpg");
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let gpg = |arguments: &[&str]| {
+            let output = Command::new("gpg")
+                .args(["--batch", "--quiet", "--passphrase", ""])
+                .args(arguments)
+                .env("GNUPGHOME", &home)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            output.stdout
+        };
+        gpg(&["--quick-generate-key", "test", "ed25519", "sign", "1d"]);
+        let key = gpg(&["--export", "test"]);
+        let public = work.0.join("test.asc");
+        fs::write(&public, gpg(&["--armor", "--export", "test"])).unwrap();
+        let secret = String::from_utf8(gpg(&["--armor", "--export-secret-keys", "test"])).unwrap();
+        let _ = Command::new("gpgconf").args(["--kill", "all"]).env("GNUPGHOME", &home).status();
+
+        let list = br#"{"extensions": []}"#;
+        fs::write(work.0.join("index.json"), list).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let signed = Command::new("bash")
+            .arg(root.join("packaging/sign-list.sh"))
+            .arg(&work.0)
+            .env("PUBLIC_KEY", &public)
+            .env("SIGNING_KEY", secret)
+            .output()
+            .unwrap();
+        assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+        let signature = fs::read(work.0.join("index.json.sig")).unwrap();
+
+        check_signature(list, &signature, &key).unwrap();
+        let wrong = |data: &[u8], signature: &[u8], key: &[u8]| {
+            let error = check_signature(data, signature, key).unwrap_err();
+            assert!(error.contains("not signed by Ntem"), "{error}");
+        };
+        wrong(br#"{"extensions": [1]}"#, &signature, &key);
+        wrong(list, &signature, KEY);
+        wrong(list, b"", &key);
+        wrong(list, b"<html>Not found</html>", &key);
+    }
+
+    /// The key is there twice, for people and for `gpgv`.
+    #[test]
+    fn knows_the_key_that_people_are_told_to_trust() {
+        if !is_installed("gpg") {
+            return;
+        }
+        let asked = Command::new("gpg")
+            .args(["--batch", "--dearmor", "--output", "-"])
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/ntem-signing-key.asc"))
+            .output()
+            .unwrap();
+        assert!(asked.status.success() && asked.stdout == KEY);
     }
 
     #[test]

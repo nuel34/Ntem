@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['extensions/**', 'packaging/extension-list.py']
+    paths: ['extensions/**', 'packaging/extension-list.py', 'packaging/sign-list.sh']
   pull_request:
-    paths: ['packaging/repository.sh', 'packaging/sign.sh', 'packaging/aur/**', '.github/workflows/repository.yml']
+    paths: ['packaging/repository.sh', 'packaging/sign.sh', 'packaging/sign-list.sh', 'packaging/extension-list.py', 'packaging/aur/**', '.github/workflows/repository.yml']
 
 permissions:
   contents: read
@@ -39,6 +39,8 @@ jobs:
           export SIGNING_KEY
           packaging/sign.sh packages
           packaging/repository.sh packages site http://localhost:8000
+          packaging/extension-list.py extensions site/extensions
+          packaging/sign-list.sh site/extensions
           find site -type f
           python3 -m http.server 8000 --directory site > /dev/null 2>&1 &
       - name: Install from it on each system
@@ -139,6 +141,7 @@ jobs:
         run: |
           packaging/repository.sh packages site https://nuel34.github.io/Ntem
           packaging/extension-list.py extensions site/extensions
+          packaging/sign-list.sh site/extensions
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
