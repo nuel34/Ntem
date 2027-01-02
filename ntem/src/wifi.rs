@@ -109,6 +109,16 @@ fn switch(on: bool) -> ResultItem {
     }
 }
 
+fn kind_of(security: &str) -> WifiState {
+    if security.contains("802.1X") {
+        WifiState::Enterprise
+    } else if security.is_empty() || security == "--" || security == "OWE" {
+        WifiState::Open
+    } else {
+        WifiState::Secured
+    }
+}
+
 /// One entry for each name: the one in use first, then saved ones, then the strongest.
 fn read_networks(output: &str, saved: &HashMap<String, String>) -> Vec<ResultItem> {
     let mut networks: HashMap<String, (WifiState, u8)> = HashMap::new();
@@ -125,16 +135,17 @@ fn read_networks(output: &str, saved: &HashMap<String, String>) -> Vec<ResultIte
             WifiState::Connected
         } else if saved.contains_key(name) {
             WifiState::Saved
-        } else if security.contains("802.1X") {
-            WifiState::Enterprise
-        } else if security.is_empty() || security == "--" || security == "OWE" {
-            WifiState::Open
         } else {
-            WifiState::Secured
+            kind_of(security)
         };
         let signal = signal.parse().unwrap_or(0);
         let known = networks.entry(name.clone()).or_insert((state, signal));
-        known.0 = known.0.min(state);
+        // Anyone can give an open network the name of another. So of two that are
+        // not saved, this tells of the one that asks for more.
+        known.0 = match known.0.min(state) {
+            own @ (WifiState::Connected | WifiState::Saved) => own,
+            _ => known.0.max(state),
+        };
         known.1 = known.1.max(signal);
     }
     let mut networks: Vec<_> = networks.into_iter().collect();
@@ -209,7 +220,7 @@ fn join(name: &str, password: &str) -> Result<(), String> {
     let output = nmcli(&[
         "-t",
         "-f",
-        "SIGNAL,DEVICE,DBUS-PATH,SSID",
+        "SIGNAL,DEVICE,DBUS-PATH,SECURITY,SSID",
         "device",
         "wifi",
         "list",
@@ -219,7 +230,7 @@ fn join(name: &str, password: &str) -> Result<(), String> {
     let nearest = output
         .lines()
         .map(fields)
-        .filter(|parts| parts.len() == 4 && parts[3] == name)
+        .filter(|parts| parts.len() == 5 && parts[4] == name && kind_of(&parts[3]) == WifiState::Secured)
         .max_by_key(|parts| parts[0].parse::<u8>().unwrap_or(0))
         .ok_or("That network is out of reach")?;
     let device = nmcli(&["-g", "GENERAL.DBUS-PATH", "device", "show", &nearest[1]])?;
@@ -312,6 +323,24 @@ mod tests {
                 entry("Campus", WifiState::Enterprise, None),
             ]
         );
+    }
+
+    /// A stronger open network with the name of a secured one is a common trap.
+    #[test]
+    fn an_open_copy_does_not_hide_the_password() {
+        let state = |output: &str| {
+            let items = read_networks(output, &HashMap::new());
+            assert_eq!(items.len(), 1);
+            match items[0].kind {
+                ResultKind::Wifi { state, .. } => state,
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(state(" :99::Shop\n :40:WPA2:Shop\n"), WifiState::Secured);
+        assert_eq!(state(" :40:WPA2:Shop\n :99::Shop\n"), WifiState::Secured);
+        assert_eq!(state(" :99::Shop\n :40:WPA2 802.1X:Shop\n"), WifiState::Enterprise);
+        assert_eq!(state(" :99::Shop\n :40::Shop\n"), WifiState::Open);
+        assert_eq!(state(" :40:WPA2:Shop\n*:99::Shop\n"), WifiState::Connected);
     }
 
     /// Expects a stand-in NetworkManager with "Home" saved and "Next door" in reach.

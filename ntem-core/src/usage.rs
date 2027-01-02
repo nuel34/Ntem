@@ -1,6 +1,6 @@
 //! Remembers what was opened from the launcher, on this computer only.
 
-use crate::ResultKind;
+use crate::{private_file, ResultKind};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -35,6 +35,7 @@ pub struct UsageStore {
 impl UsageStore {
     /// An unreadable file only costs the ranking, so it starts empty.
     pub fn load(path: PathBuf) -> Self {
+        private_file::hide(&path);
         let entries = fs::read(&path)
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok())
@@ -108,15 +109,10 @@ impl UsageStore {
     }
 
     fn write(&self, entries: &HashMap<String, Usage>) -> Result<(), String> {
-        let save = || -> std::io::Result<()> {
-            if let Some(parent) = self.path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let temporary = self.path.with_extension("json.tmp");
-            fs::write(&temporary, serde_json::to_vec(entries)?)?;
-            fs::rename(&temporary, &self.path)
-        };
-        save().map_err(|error| format!("Could not save recent items: {error}"))
+        serde_json::to_vec(entries)
+            .map_err(std::io::Error::from)
+            .and_then(|data| private_file::write(&self.path, &data))
+            .map_err(|error| format!("Could not save recent items: {error}"))
     }
 }
 

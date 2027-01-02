@@ -67,6 +67,10 @@ pub struct Argument {
     pub percent_encoded: bool,
     #[serde(default, rename = "data")]
     pub choices: Vec<Choice>,
+    /// The variable that holds a password, as everyone on the computer can read
+    /// what a program is started with. Its place stays empty then.
+    #[serde(default, rename = "env")]
+    pub variable: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +185,10 @@ fn read_script(root: &Path, path: &Path, name: &str, head: &str) -> Result<Optio
         "compact" | "inline" => Mode::Compact,
         other => return Err(format!("Ntem does not know the mode \"{other}\"")),
     };
+    // A terminal may already run, and then it doesn't pass variables on.
+    if mode == Mode::Terminal && arguments.iter().any(|one| one.variable.is_some()) {
+        return Err("An \"env\" does not work in the mode \"terminal\"".to_string());
+    }
     let here = path.parent().unwrap_or(root);
     let folder = match text("currentDirectoryPath") {
         Some(folder) => resolve(folder, here),
@@ -217,6 +225,15 @@ fn read_argument(json: &str) -> Result<Argument, String> {
     }
     if argument.kind == ArgumentKind::Dropdown && argument.choices.is_empty() {
         return Err("there is nothing to choose from".to_string());
+    }
+    if let Some(name) = &argument.variable {
+        let plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '_';
+        if !name.starts_with(|letter: char| letter.is_ascii_uppercase()) || !name.chars().all(plain) {
+            return Err(format!("“{name}” can't be the name of a variable"));
+        }
+        if argument.kind != ArgumentKind::Password {
+            return Err("only a password can have an \"env\"".to_string());
+        }
     }
     Ok(argument)
 }
@@ -344,11 +361,14 @@ impl Script {
             {
                 return Err(format!("That is not a choice for “{}”", argument.placeholder));
             }
-            if argument.percent_encoded {
-                command.arg(encode(value));
-            } else {
-                command.arg(value);
-            }
+            let value = match argument.percent_encoded {
+                true => encode(value),
+                false => value.to_string(),
+            };
+            match &argument.variable {
+                Some(name) => command.env(name, value).arg(""),
+                None => command.arg(value),
+            };
         }
         if !self.folder.is_dir() {
             return Err(format!("The folder {} is not there", self.folder.display()));
@@ -459,6 +479,44 @@ printf '%s|%s|%s' "$1" "$2" "$PWD"
         assert_eq!(said(&mut script.command(&values(&["x"])).unwrap()), format!("x||{}", place.display()));
         assert!(script.command(&values(&[""])).unwrap_err().contains("“what”"));
         assert!(script.command(&values(&["x", "huge"])).unwrap_err().contains("“size”"));
+    }
+
+    #[test]
+    fn a_password_can_stay_out_of_sight() {
+        let folder = Folder::new("password");
+        let script = |mode: &str, argument: &str| {
+            folder.add(
+                "log-in.sh",
+                &format!(
+                    r##"#!/bin/sh
+# @raycast.schemaVersion 1
+# @raycast.title Log in
+# @raycast.mode {mode}
+# @raycast.argument1 {{ "type": "text", "placeholder": "Name" }}
+# @raycast.argument2 {argument}
+printf '%s|%s|%s' "$1" "$TOKEN" "$2"
+"##
+                ),
+            );
+            load(&folder.0)
+        };
+        let values = ["me".to_string(), "hunter2".to_string()];
+        let hidden = r#"{ "type": "password", "placeholder": "Token", "env": "TOKEN" }"#;
+        let mut command = script("silent", hidden).scripts[0].command(&values).unwrap();
+        assert!(!command.get_args().any(|part| part.to_string_lossy().contains("hunter2")));
+        assert_eq!(said(&mut command), "me|hunter2|");
+        // Scripts made for Raycast get it where they expect it.
+        let loaded = script("silent", r#"{ "type": "password", "placeholder": "Token" }"#);
+        assert_eq!(said(&mut loaded.scripts[0].command(&values).unwrap()), "me||hunter2");
+
+        for (mode, argument) in [
+            ("terminal", hidden),
+            ("silent", r#"{ "type": "text", "env": "TOKEN" }"#),
+            ("silent", r#"{ "type": "password", "env": "A=b" }"#),
+        ] {
+            let loaded = script(mode, argument);
+            assert!(loaded.scripts.is_empty() && loaded.problems.len() == 1, "{argument}");
+        }
     }
 
     #[test]

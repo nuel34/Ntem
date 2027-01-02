@@ -14,6 +14,7 @@ pub mod extensions;
 pub mod file_search;
 pub mod new_version;
 pub mod packages;
+pub mod private_file;
 pub mod rank;
 pub mod scripts;
 pub mod snippets;

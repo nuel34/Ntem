@@ -2,10 +2,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, RwLock},
 };
-use ntem_core::web_search::{self, WebShortcut};
+use ntem_core::{
+    private_file,
+    web_search::{self, WebShortcut},
+};
 use ntem_hotkey::HotkeyBinding;
 
 const SETTINGS_VERSION: u32 = 1;
@@ -303,6 +306,7 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn load(path: PathBuf) -> Result<Self, String> {
+        private_file::hide(&path);
         let settings = match fs::read(&path) {
             Ok(data) => serde_json::from_slice::<AppSettings>(&data)
                 .map_err(|error| format!("Could not parse {}: {error}", path.display()))?,
@@ -347,33 +351,14 @@ impl SettingsStore {
             .write()
             .map_err(|_| "Hotkey settings lock was poisoned".to_string())?;
 
-        write_atomic(&self.path, &data)?;
+        private_file::write(&self.path, &data)
+            .map_err(|error| format!("Could not save {}: {error}", self.path.display()))?;
         *current_settings = settings;
         *current_binding = hotkey_binding;
         drop(current_binding);
         ntem_hotkey::binding_changed();
         Ok(())
     }
-}
-
-fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Settings path has no parent: {}", path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
-
-    let temporary_path = path.with_extension("tmp");
-    fs::write(&temporary_path, data)
-        .map_err(|error| format!("Could not write {}: {error}", temporary_path.display()))?;
-    if let Err(error) = fs::rename(&temporary_path, path) {
-        let _ = fs::remove_file(&temporary_path);
-        return Err(format!(
-            "Could not replace settings file {}: {error}",
-            path.display()
-        ));
-    }
-    Ok(())
 }
 
 fn key_code(key: &str) -> Option<u16> {
